@@ -375,6 +375,32 @@ function registerIpcHandlers() {
   ipcMain.handle('csv:export', wrapIpc((type, options) => handleExportCsv(type, options)));
 }
 
+function fitWindowToCurrentDisplay(win, maximizeIfCompact = false) {
+  if (!win || win.isDestroyed()) return;
+  const bounds = win.getBounds();
+  const display = screen.getDisplayMatching(bounds) || screen.getPrimaryDisplay();
+  const workArea = display.workArea || { x: 0, y: 0, width: 1280, height: 800 };
+  const isCompactDisplay = workArea.width <= 1100 || workArea.height <= 720;
+
+  win.setAutoHideMenuBar(isCompactDisplay);
+  if (isCompactDisplay) {
+    win.setMenuBarVisibility(false);
+  }
+
+  if (maximizeIfCompact && isCompactDisplay) {
+    win.maximize();
+    return;
+  }
+
+  if (!win.isMaximized()) {
+    const newW = Math.min(bounds.width, workArea.width);
+    const newH = Math.min(bounds.height, workArea.height);
+    const newX = Math.max(workArea.x, Math.min(bounds.x, workArea.x + workArea.width - newW));
+    const newY = Math.max(workArea.y, Math.min(bounds.y, workArea.y + workArea.height - newH));
+    win.setBounds({ x: newX, y: newY, width: newW, height: newH });
+  }
+}
+
 function createWindow() {
   const iconPng = path.join(__dirname, 'assets', 'icon.png');
   const iconIco = path.join(__dirname, 'assets', 'icon.ico');
@@ -386,8 +412,8 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: Math.min(1280, workArea.width),
     height: Math.min(840, workArea.height),
-    minWidth: 460,
-    minHeight: 460,
+    minWidth: 340,
+    minHeight: 420,
     title: 'MedInventory — Clinical Drug Inventory & Chain of Custody',
     backgroundColor: '#F5F7FA',
     icon: iconPath,
@@ -405,14 +431,20 @@ function createWindow() {
 
   mainWindow.once('ready-to-show', () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
-      if (isCompactDisplay) {
-        mainWindow.maximize();
-      }
+      fitWindowToCurrentDisplay(mainWindow, true);
       mainWindow.show();
     }
   });
 
+  const handleDisplayChange = () => fitWindowToCurrentDisplay(mainWindow, false);
+  screen.on('display-metrics-changed', handleDisplayChange);
+  screen.on('display-added', handleDisplayChange);
+  screen.on('display-removed', handleDisplayChange);
+
   mainWindow.on('closed', () => {
+    screen.removeListener('display-metrics-changed', handleDisplayChange);
+    screen.removeListener('display-added', handleDisplayChange);
+    screen.removeListener('display-removed', handleDisplayChange);
     mainWindow = null;
   });
 

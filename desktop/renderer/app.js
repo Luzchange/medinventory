@@ -723,11 +723,11 @@
       const qQty = Number(qByMed[m.id] || 0);
       return `
         <tr>
-          <td><strong>${esc(m.brand_name || m.generic_name || `Med #${m.id}`)}</strong></td>
-          <td>${esc(m.location || '—')}</td>
-          <td class="text-ok"><strong>${esc(m.available_qty)}</strong> ${esc(m.stock_unit)}</td>
-          <td class="${outQty > 0 ? 'text-warn' : 'text-mute'}"><strong>${outQty}</strong></td>
-          <td class="${qQty > 0 ? 'text-danger' : 'text-mute'}"><strong>${qQty}</strong></td>
+          <td data-label="Medication"><strong>${esc(m.brand_name || m.generic_name || `Med #${m.id}`)}</strong></td>
+          <td data-label="Location">${esc(m.location || '—')}</td>
+          <td data-label="Available" class="text-ok"><strong>${esc(m.available_qty)}</strong> ${esc(m.stock_unit)}</td>
+          <td data-label="Outstanding" class="${outQty > 0 ? 'text-warn' : 'text-mute'}"><strong>${outQty}</strong></td>
+          <td data-label="Quarantined" class="${qQty > 0 ? 'text-danger' : 'text-mute'}"><strong>${qQty}</strong></td>
         </tr>
       `;
     }).join('');
@@ -1548,7 +1548,7 @@
       </div>
 
       <div class="toolbar">
-        <input type="text" class="input" style="flex:1; min-width:240px" id="out-search" placeholder="Search team, medication, Check-Out ID, NDC, or lot..." value="${esc(state.outSearch)}" />
+        <input type="text" class="input search-flex" id="out-search" placeholder="Search team, medication, Check-Out ID, NDC, or lot..." value="${esc(state.outSearch)}" />
         <div class="pill-group">
           <button class="pill ${!state.outOverdueOnly ? 'active' : ''}" id="out-filter-all">All Active</button>
           <button class="pill ${state.outOverdueOnly ? 'active-danger' : ''}" id="out-filter-overdue">Overdue Only</button>
@@ -1572,8 +1572,8 @@
 
       listEl.innerHTML = `<div style="display:flex; flex-direction:column; gap:10px">` + rows.map((item) => `
         <div class="card" style="${item.is_overdue ? 'border-color:var(--danger); border-left:5px solid var(--danger);' : ''}">
-          <div style="display:flex; justify-content:space-between; gap:16px; align-items:flex-start">
-            <div style="flex:1">
+          <div class="card-flex-row">
+            <div style="flex:1; min-width:0">
               <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap">
                 <span class="item-title" style="font-size:16px">${esc(item.brand_name || item.generic_name || item.ndc)}</span>
                 ${item.strength ? `<span class="item-sub">${esc(item.strength)}</span>` : ''}
@@ -1653,13 +1653,13 @@
         </div>
       </div>
 
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px">
+      <div class="inv-controls-row">
         <div class="segment-bar" style="margin-bottom:0">
           <button class="segment-btn ${state.invSubTab === 'onhand' ? 'active' : ''}" id="inv-tab-onhand">📦 On-Hand Stock</button>
           <button class="segment-btn ${state.invSubTab === 'quarantine' ? 'active' : ''}" id="inv-tab-quarantine">⚠️ Quarantined</button>
           <button class="segment-btn ${state.invSubTab === 'localcodes' ? 'active' : ''}" id="inv-tab-localcodes">🏷️ Local QR / Barcodes</button>
         </div>
-        <input type="text" class="input" style="max-width:360px" id="inv-search" placeholder="${state.invSubTab === 'localcodes' ? 'Search QR/barcode value, label, drug, lot...' : 'Search name, NDC, lot, location, QR/barcode...'}" value="${esc(state.invSearch)}" />
+        <input type="text" class="input search-flex" style="max-width:420px" id="inv-search" placeholder="${state.invSubTab === 'localcodes' ? 'Search QR/barcode value, label, drug, lot...' : 'Search name, NDC, lot, location, QR/barcode...'}" value="${esc(state.invSearch)}" />
       </div>
 
       <div id="inv-list"></div>
@@ -1795,9 +1795,8 @@
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>Format</th>
+                    <th>Label &amp; Format</th>
                     <th>Code Value</th>
-                    <th>Label &amp; Medication</th>
                     <th>Lot &amp; Location</th>
                     <th>Linked Stock</th>
                     <th style="text-align:right">Actions</th>
@@ -1809,23 +1808,25 @@
                     const fmtText = lc.code_type === 'qr' ? 'QR CODE' : (lc.code_type === 'barcode' ? 'BARCODE' : 'DATAMATRIX');
                     return `
                       <tr>
-                        <td><span class="badge ${fmtCls}">${fmtText}</span></td>
-                        <td class="mono" style="font-weight:700">${esc(lc.code_value)}</td>
-                        <td>
-                          <strong>${esc(lc.label || lc.brand_name || lc.code_value)}</strong>
+                        <td data-label="Label">
+                          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap">
+                            <span class="badge ${fmtCls}">${fmtText}</span>
+                            <strong>${esc(lc.label || lc.brand_name || lc.code_value)}</strong>
+                          </div>
                           ${lc.brand_name || lc.strength ? `<div class="item-sub">${esc([lc.brand_name, lc.strength].filter(Boolean).join(' · '))}</div>` : ''}
                           ${lc.notes ? `<div class="item-sub">${esc(lc.notes)}</div>` : ''}
                         </td>
-                        <td>
+                        <td data-label="Code Value" class="mono" style="font-weight:700">${esc(lc.code_value)}</td>
+                        <td data-label="Lot &amp; Location">
                           <div>Lot: ${esc(lc.lot_number || 'N/A')}</div>
                           <div class="item-sub">${esc(lc.location || 'No location')}</div>
                         </td>
-                        <td>
+                        <td data-label="Linked Stock">
                           ${lc.medication_id
                             ? `<span class="badge badge-ok">${lc.linked_quantity ?? 0} ${esc(lc.linked_stock_unit || lc.stock_unit)}</span>`
                             : `<span class="badge badge-mute">Standalone</span>`}
                         </td>
-                        <td style="text-align:right; white-space:nowrap">
+                        <td data-label="Actions" style="text-align:right; white-space:nowrap">
                           <button class="btn btn-outline btn-sm" data-preview-lc="${lc.id}">QR / Print</button>
                           <button class="btn btn-outline btn-sm" data-edit-lc="${lc.id}" style="margin-left:4px">Edit</button>
                         </td>
@@ -1877,19 +1878,19 @@
                 <tbody>
                   ${qRows.map((q) => `
                     <tr>
-                      <td>
+                      <td data-label="Medication">
                         <strong>${esc(q.brand_name || q.generic_name || `Med #${q.medication_id}`)}</strong>
                         <div class="item-sub">${esc(q.strength || '')} · NDC ${esc(q.ndc || 'N/A')}</div>
                       </td>
-                      <td>${esc(q.lot_number || 'N/A')}</td>
-                      <td><strong class="text-danger">${q.quantity}</strong> ${esc(q.stock_unit)}</td>
-                      <td><span class="badge badge-warn">${esc(q.condition || 'unknown')}</span></td>
-                      <td>${esc(q.location || 'Quarantine')}</td>
-                      <td>
+                      <td data-label="Lot">${esc(q.lot_number || 'N/A')}</td>
+                      <td data-label="Qty Held"><strong class="text-danger">${q.quantity}</strong> ${esc(q.stock_unit)}</td>
+                      <td data-label="Condition"><span class="badge badge-warn">${esc(q.condition || 'unknown')}</span></td>
+                      <td data-label="Location">${esc(q.location || 'Quarantine')}</td>
+                      <td data-label="Reason">
                         <div>${esc(q.reason || '—')}</div>
                         <div class="item-sub mono">${q.checkout_id ? `Checkout: ${esc(q.checkout_id)}` : 'Unlinked Return'}</div>
                       </td>
-                      <td>
+                      <td data-label="Received">
                         <div>${esc(q.received_by)}</div>
                         <div class="item-sub">${esc(q.created_at)}</div>
                       </td>
@@ -1928,27 +1929,27 @@
                   const st = expiryStatus(item.expiry_date);
                   return `
                     <tr class="clickable" data-edit-med="${item.id}">
-                      <td>
+                      <td data-label="Medication">
                         <strong>${esc(item.brand_name || item.generic_name || item.ndc)}</strong>
                         ${item.generic_name && item.brand_name && item.generic_name !== item.brand_name ? `<div class="item-sub">${esc(item.generic_name)}</div>` : ''}
                         ${item.strength ? `<div class="item-sub">${esc(item.strength)}</div>` : ''}
                       </td>
-                      <td>
+                      <td data-label="NDC / Code">
                         <div class="mono">${esc(item.ndc)}</div>
                         ${item.barcode ? `<div class="item-sub mono">${esc(item.barcode)}</div>` : ''}
                         ${Number(item.local_code_count) > 0 ? `<div style="margin-top:3px"><span class="badge badge-info">${item.local_code_count} local QR/bar</span></div>` : ''}
                       </td>
-                      <td>
+                      <td data-label="Lot &amp; Location">
                         <div>Lot: <strong>${esc(item.lot_number || 'N/A')}</strong></div>
                         <div class="item-sub">${esc(item.location || 'No location')}</div>
                       </td>
-                      <td><span class="badge ${st.cls}">${esc(st.label)}</span></td>
-                      <td style="text-align:right">
+                      <td data-label="Expiry"><span class="badge ${st.cls}">${esc(st.label)}</span></td>
+                      <td data-label="Available" style="text-align:right">
                         <div class="qty-num text-primary" style="font-size:20px">${item.quantity}</div>
                         <div class="qty-unit">${esc(item.stock_unit || 'tablets')}</div>
                         ${Number(item.quarantined_quantity) > 0 ? `<div style="margin-top:3px"><span class="badge badge-danger">${item.quarantined_quantity} quarantined</span></div>` : ''}
                       </td>
-                      <td style="text-align:right">
+                      <td data-label="Actions" style="text-align:right">
                         <button class="btn btn-outline btn-sm" data-btn-edit="${item.id}">Edit</button>
                       </td>
                     </tr>
@@ -2023,7 +2024,7 @@
             ['correction_reversal', 'Reversals'],
           ].map(([t, l]) => `<button class="pill ${state.histTypeFilter === t ? 'active' : ''}" data-hist-type="${t}">${l}</button>`).join('')}
         </div>
-        <input type="text" class="input" style="max-width:260px" id="hist-search" placeholder="Filter medication, team, ID..." value="${esc(state.histSearch)}" />
+        <input type="text" class="input search-flex" style="max-width:300px" id="hist-search" placeholder="Filter medication, team, ID..." value="${esc(state.histSearch)}" />
       </div>
 
       <div id="hist-list"></div>
@@ -2116,8 +2117,8 @@
               </div>
               <span class="item-sub">${esc(ev.event_timestamp)}</span>
             </div>
-            <div style="display:flex; justify-content:space-between; gap:16px; align-items:flex-start">
-              <div style="flex:1">
+            <div class="card-flex-row">
+              <div style="flex:1; min-width:0">
                 <div class="item-title">${esc(ev.brand_name || ev.generic_name || `Med #${ev.medication_id}`)}</div>
                 <div class="item-sub">
                   ${esc(ev.strength || '')} · Lot: ${esc(ev.lot_number || 'N/A')} ·

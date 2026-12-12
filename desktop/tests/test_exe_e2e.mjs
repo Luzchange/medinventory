@@ -499,10 +499,11 @@ async function main() {
     if (screenshotDir) await cdp.screenshot(path.join(screenshotDir, 'exe-01-dashboard.png'));
     console.log('[PASS] Hub Dashboard live balances and period tallies conserved 100%.');
 
-    // 7b. Panasonic Toughpad FZ-M1 Viewport Verification (7" 1280x800 @ 150% DPI: 853x533 landscape & 533x853 portrait)
+    // 7b. Adaptive Viewport Verification (FZ-M1 853x533 landscape, 533x853 portrait, & 380x640 narrow split-screen)
     for (const [label, width, height] of [
       ['fzm1-landscape-853x533', 853, 533],
       ['fzm1-portrait-533x853', 533, 853],
+      ['snap-narrow-380x640', 380, 640],
     ]) {
       await cdp.send('Emulation.setDeviceMetricsOverride', {
         width,
