@@ -483,6 +483,47 @@ async function main() {
     if (screenshotDir) await cdp.screenshot(path.join(screenshotDir, 'exe-01-dashboard.png'));
     console.log('[PASS] Hub Dashboard live balances and period tallies conserved 100%.');
 
+    // 7b. Panasonic Toughpad FZ-M1 Viewport Verification (7" 1280x800 @ 150% DPI: 853x533 landscape & 533x853 portrait)
+    for (const [label, width, height] of [
+      ['fzm1-landscape-853x533', 853, 533],
+      ['fzm1-portrait-533x853', 533, 853],
+    ]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width,
+        height,
+        deviceScaleFactor: 1.5,
+        mobile: false,
+      });
+      await sleep(200);
+      // Verify Hub, Inventory, and Scan fit without page-level horizontal overflow
+      for (const tab of ['dash', 'inv', 'scan']) {
+        await cdp.click(`#nav-${tab}`);
+        await sleep(200);
+        const layout = await cdp.eval(`
+          const nav = document.querySelector('.sidebar');
+          const navRect = nav.getBoundingClientRect();
+          return {
+            innerWidth: window.innerWidth,
+            docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+            navAtBottom: navRect.top > window.innerHeight * 0.5,
+          };
+        `);
+        assert.ok(layout.docOverflow <= 2, `${label} (${tab}) must not overflow horizontally (overflow=${layout.docOverflow})`);
+        assert.equal(layout.navAtBottom, true, `${label} (${tab}) should switch to touch-friendly bottom nav bar`);
+      }
+      if (screenshotDir) {
+        await cdp.click('#nav-dash');
+        await sleep(200);
+        await cdp.screenshot(path.join(screenshotDir, `${label}-hub.png`));
+        await cdp.click('#nav-inv');
+        await sleep(200);
+        await cdp.screenshot(path.join(screenshotDir, `${label}-stock.png`));
+      }
+    }
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await sleep(150);
+    console.log('[PASS] Panasonic Toughpad FZ-M1 landscape (853x533) & portrait (533x853) responsive tablet layouts verified.');
+
     // 8. CSV Exports + Database Backup via real IPC to disk
     const balCsvPath = path.join(tmpDir, 'balances.csv');
     const histCsvPath = path.join(tmpDir, 'history.csv');

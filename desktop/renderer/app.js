@@ -381,18 +381,20 @@
       <div class="section-title">Stock Distribution by Medication</div>
       <div class="card" style="padding:0; overflow:hidden">
         ${medRows ? `
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Medication</th>
-                <th>Storage Location</th>
-                <th>Available</th>
-                <th>Outstanding</th>
-                <th>Quarantined</th>
-              </tr>
-            </thead>
-            <tbody>${medRows}</tbody>
-          </table>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Medication</th>
+                  <th>Storage Location</th>
+                  <th>Available</th>
+                  <th>Outstanding</th>
+                  <th>Quarantined</th>
+                </tr>
+              </thead>
+              <tbody>${medRows}</tbody>
+            </table>
+          </div>
         ` : `<div class="empty-state" style="border:none">No medications in stock yet. Click <strong>Scan / Add Drug</strong> to register your first item.</div>`}
       </div>
     `;
@@ -1320,41 +1322,43 @@
         }
         listEl.innerHTML = `
           <div class="card" style="padding:0; overflow:hidden">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Medication</th>
-                  <th>Lot</th>
-                  <th>Qty Held</th>
-                  <th>Condition</th>
-                  <th>Location</th>
-                  <th>Reason &amp; Source</th>
-                  <th>Received</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${qRows.map((q) => `
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
                   <tr>
-                    <td>
-                      <strong>${esc(q.brand_name || q.generic_name || `Med #${q.medication_id}`)}</strong>
-                      <div class="item-sub">${esc(q.strength || '')} · NDC ${esc(q.ndc || 'N/A')}</div>
-                    </td>
-                    <td>${esc(q.lot_number || 'N/A')}</td>
-                    <td><strong class="text-danger">${q.quantity}</strong> ${esc(q.stock_unit)}</td>
-                    <td><span class="badge badge-warn">${esc(q.condition || 'unknown')}</span></td>
-                    <td>${esc(q.location || 'Quarantine')}</td>
-                    <td>
-                      <div>${esc(q.reason || '—')}</div>
-                      <div class="item-sub mono">${q.checkout_id ? `Checkout: ${esc(q.checkout_id)}` : 'Unlinked Return'}</div>
-                    </td>
-                    <td>
-                      <div>${esc(q.received_by)}</div>
-                      <div class="item-sub">${esc(q.created_at)}</div>
-                    </td>
+                    <th>Medication</th>
+                    <th>Lot</th>
+                    <th>Qty Held</th>
+                    <th>Condition</th>
+                    <th>Location</th>
+                    <th>Reason &amp; Source</th>
+                    <th>Received</th>
                   </tr>
-                `).join('')}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  ${qRows.map((q) => `
+                    <tr>
+                      <td>
+                        <strong>${esc(q.brand_name || q.generic_name || `Med #${q.medication_id}`)}</strong>
+                        <div class="item-sub">${esc(q.strength || '')} · NDC ${esc(q.ndc || 'N/A')}</div>
+                      </td>
+                      <td>${esc(q.lot_number || 'N/A')}</td>
+                      <td><strong class="text-danger">${q.quantity}</strong> ${esc(q.stock_unit)}</td>
+                      <td><span class="badge badge-warn">${esc(q.condition || 'unknown')}</span></td>
+                      <td>${esc(q.location || 'Quarantine')}</td>
+                      <td>
+                        <div>${esc(q.reason || '—')}</div>
+                        <div class="item-sub mono">${q.checkout_id ? `Checkout: ${esc(q.checkout_id)}` : 'Unlinked Return'}</div>
+                      </td>
+                      <td>
+                        <div>${esc(q.received_by)}</div>
+                        <div class="item-sub">${esc(q.created_at)}</div>
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
           </div>
         `;
         return;
@@ -1368,49 +1372,51 @@
 
       listEl.innerHTML = `
         <div class="card" style="padding:0; overflow:hidden">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Medication</th>
-                <th>NDC / Barcode</th>
-                <th>Lot &amp; Location</th>
-                <th>Expiry Status</th>
-                <th style="text-align:right">Available</th>
-                <th style="text-align:right">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rows.map((item) => {
-                const st = expiryStatus(item.expiry_date);
-                return `
-                  <tr class="clickable" data-edit-med="${item.id}">
-                    <td>
-                      <strong>${esc(item.brand_name || item.generic_name || item.ndc)}</strong>
-                      ${item.generic_name && item.brand_name && item.generic_name !== item.brand_name ? `<div class="item-sub">${esc(item.generic_name)}</div>` : ''}
-                      ${item.strength ? `<div class="item-sub">${esc(item.strength)}</div>` : ''}
-                    </td>
-                    <td>
-                      <div class="mono">${esc(item.ndc)}</div>
-                      ${item.barcode ? `<div class="item-sub mono">${esc(item.barcode)}</div>` : ''}
-                    </td>
-                    <td>
-                      <div>Lot: <strong>${esc(item.lot_number || 'N/A')}</strong></div>
-                      <div class="item-sub">${esc(item.location || 'No location')}</div>
-                    </td>
-                    <td><span class="badge ${st.cls}">${esc(st.label)}</span></td>
-                    <td style="text-align:right">
-                      <div class="qty-num text-primary" style="font-size:20px">${item.quantity}</div>
-                      <div class="qty-unit">${esc(item.stock_unit || 'tablets')}</div>
-                      ${Number(item.quarantined_quantity) > 0 ? `<div style="margin-top:3px"><span class="badge badge-danger">${item.quarantined_quantity} quarantined</span></div>` : ''}
-                    </td>
-                    <td style="text-align:right">
-                      <button class="btn btn-outline btn-sm" data-btn-edit="${item.id}">Edit</button>
-                    </td>
-                  </tr>
-                `;
-              }).join('')}
-            </tbody>
-          </table>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Medication</th>
+                  <th>NDC / Barcode</th>
+                  <th>Lot &amp; Location</th>
+                  <th>Expiry Status</th>
+                  <th style="text-align:right">Available</th>
+                  <th style="text-align:right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rows.map((item) => {
+                  const st = expiryStatus(item.expiry_date);
+                  return `
+                    <tr class="clickable" data-edit-med="${item.id}">
+                      <td>
+                        <strong>${esc(item.brand_name || item.generic_name || item.ndc)}</strong>
+                        ${item.generic_name && item.brand_name && item.generic_name !== item.brand_name ? `<div class="item-sub">${esc(item.generic_name)}</div>` : ''}
+                        ${item.strength ? `<div class="item-sub">${esc(item.strength)}</div>` : ''}
+                      </td>
+                      <td>
+                        <div class="mono">${esc(item.ndc)}</div>
+                        ${item.barcode ? `<div class="item-sub mono">${esc(item.barcode)}</div>` : ''}
+                      </td>
+                      <td>
+                        <div>Lot: <strong>${esc(item.lot_number || 'N/A')}</strong></div>
+                        <div class="item-sub">${esc(item.location || 'No location')}</div>
+                      </td>
+                      <td><span class="badge ${st.cls}">${esc(st.label)}</span></td>
+                      <td style="text-align:right">
+                        <div class="qty-num text-primary" style="font-size:20px">${item.quantity}</div>
+                        <div class="qty-unit">${esc(item.stock_unit || 'tablets')}</div>
+                        ${Number(item.quarantined_quantity) > 0 ? `<div style="margin-top:3px"><span class="badge badge-danger">${item.quarantined_quantity} quarantined</span></div>` : ''}
+                      </td>
+                      <td style="text-align:right">
+                        <button class="btn btn-outline btn-sm" data-btn-edit="${item.id}">Edit</button>
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
         </div>
       `;
 
@@ -1645,8 +1651,8 @@
 
           <div style="margin-top:16px; padding-top:14px; border-top:1px solid var(--line)">
             <div class="item-sub">
-              <strong>Supported formats:</strong> UPC-A (leading "3" + 10-digit NDC), EAN-13, 10-digit &amp; 11-digit NDCs (4-4-2, 5-3-2, 5-4-1).
-              If a package carries no scannable NDC or you are offline, click <strong>Add Manually</strong>.
+              <strong>Hardware &amp; Toughpad Scanners:</strong> Supports built-in 1D/2D Honeywell/USB/Bluetooth barcode readers in keyboard-wedge mode (Enter suffix), UPC-A ("3" + 10-digit NDC), EAN-13, and 8–11 digit NDCs.
+              If offline or package has no scannable NDC, tap <strong>Add Manually</strong>.
             </div>
           </div>
         </div>
@@ -1768,17 +1774,19 @@
         const reader = new window.ZXingBrowser.BrowserMultiFormatReader();
         const devices = await window.ZXingBrowser.BrowserCodeReader.listVideoInputDevices();
         if (!devices || !devices.length) {
-          camStatusEl.textContent = 'No webcam detected on this Windows PC. Use a USB barcode scanner or manual NDC entry.';
+          camStatusEl.textContent = 'No camera detected on this Windows tablet/PC. Use the built-in barcode reader or manual NDC entry.';
           return;
         }
+        // Prefer rear/back camera automatically on Windows tablets (e.g., Panasonic Toughpad FZ-M1)
+        const rearCam = devices.find((d) => /back|rear|environment/i.test(d.label || ''));
+        const chosenId = state.webcamDeviceId || (rearCam ? rearCam.deviceId : devices[0].deviceId);
+        state.webcamDeviceId = chosenId;
         if (devices.length > 1) {
           deviceRow.style.display = 'block';
           deviceSelect.innerHTML = devices.map((d, i) =>
-            `<option value="${esc(d.deviceId)}" ${d.deviceId === state.webcamDeviceId ? 'selected' : ''}>${esc(d.label || `Camera ${i + 1}`)}</option>`
+            `<option value="${esc(d.deviceId)}" ${d.deviceId === chosenId ? 'selected' : ''}>${esc(d.label || `Camera ${i + 1}`)}</option>`
           ).join('');
         }
-        const chosenId = state.webcamDeviceId || devices[0].deviceId;
-        state.webcamDeviceId = chosenId;
         state.webcamActive = true;
         toggleBtn.textContent = 'Stop Camera';
         placeholderEl.classList.add('hidden');
@@ -2035,6 +2043,18 @@
     api.onMenuNavigate((tab) => navigate(tab));
     api.onMenuExport((type) => runCsvExport(type));
     api.onMenuBackup(() => runBackupDb());
+
+    // Keep Toughpad / USB keyboard-wedge barcode scanners capturing reliably on Scan tab
+    window.addEventListener('keydown', (e) => {
+      if (state.tab !== 'scan' || state.scanMode !== 'lookup' || currentModalClose) return;
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      const tag = document.activeElement && document.activeElement.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key.length === 1 && /[0-9A-Za-z-]/.test(e.key)) {
+        const inputEl = document.getElementById('scan-barcode-input');
+        if (inputEl) inputEl.focus();
+      }
+    });
 
     try {
       state.appInfo = await api.app.info();

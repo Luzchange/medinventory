@@ -53,11 +53,23 @@
       "signAndEditExecutable": false,
       "target": [
         {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
           "target": "portable",
           "arch": ["x64"]
         }
-      ],
-      "artifactName": "${productName}-${version}-Windows-Portable.${ext}"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "MedInventory",
+      "artifactName": "${productName}-${version}-Windows-Setup.${ext}"
     },
     "portable": {
       "artifactName": "${productName}-${version}-Windows-Portable.${ext}"

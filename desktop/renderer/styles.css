@@ -613,6 +613,12 @@ html, body {
   font-weight: 800;
 }
 
+.table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 .data-table {
   width: 100%;
   border-collapse: collapse;
@@ -964,3 +970,167 @@ html, body {
 .text-primary { color: var(--primary); }
 .text-info { color: var(--info); }
 .text-mute { color: var(--mute); }
+
+/* =========================================================================
+   Responsive Tablet & Touch Layout (Panasonic Toughpad FZ-M1: 7" 1280x800)
+   Covers 150% DPI landscape (853x533), 125% landscape (1024x640),
+   and portrait (533x853 / 640x1024) with glove-friendly tap targets.
+   ========================================================================= */
+@media (max-width: 1020px) {
+  .workspace {
+    flex-direction: column-reverse;
+  }
+
+  .sidebar {
+    width: 100%;
+    height: auto;
+    border-right: none;
+    border-top: 1px solid var(--line);
+    padding: 6px 8px;
+    box-shadow: 0 -2px 10px rgba(15, 23, 42, 0.08);
+    z-index: 20;
+  }
+
+  .sidebar-footer,
+  .nav-divider,
+  .nav-shortcut {
+    display: none;
+  }
+
+  .nav-list {
+    flex-direction: row;
+    justify-content: space-between;
+    gap: 4px;
+  }
+
+  .nav-item {
+    position: relative;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 6px 4px;
+    min-height: 50px;
+    border-radius: 10px;
+    text-align: center;
+  }
+
+  .nav-icon {
+    font-size: 18px;
+    width: auto;
+  }
+
+  .nav-text {
+    flex: 0;
+    font-size: 11px;
+    line-height: 1.1;
+    white-space: nowrap;
+  }
+
+  .nav-badge {
+    position: absolute;
+    top: 3px;
+    right: 6px;
+    font-size: 10px;
+    padding: 0 5px;
+    min-width: 16px;
+  }
+
+  .top-header {
+    padding: 8px 14px;
+  }
+
+  .brand-icon {
+    width: 30px;
+    height: 30px;
+  }
+
+  .brand-title {
+    font-size: 16px;
+  }
+
+  .header-chip {
+    max-width: 170px;
+    font-size: 11px;
+    padding: 5px 10px;
+  }
+
+  .main-content {
+    padding: 14px 16px 24px;
+  }
+
+  .page-title {
+    font-size: 19px;
+  }
+
+  .grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .metric-value {
+    font-size: 24px;
+  }
+
+  .btn {
+    min-height: 40px;
+    padding: 9px 14px;
+  }
+
+  .pill {
+    min-height: 36px;
+    padding: 7px 13px;
+  }
+
+  .input, .select {
+    min-height: 42px;
+  }
+
+  .select-list {
+    max-height: 300px;
+  }
+
+  .toast-container {
+    bottom: 72px;
+    right: 12px;
+    max-width: calc(100vw - 24px);
+  }
+}
+
+@media (max-width: 680px) {
+  .brand-subtitle,
+  .header-chip {
+    display: none;
+  }
+
+  .field-row,
+  .field-row-3 {
+    grid-template-columns: 1fr;
+  }
+
+  .segment-bar {
+    display: flex;
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .segment-btn {
+    flex: 1;
+    min-height: 40px;
+    font-size: 12px;
+    padding: 8px 8px;
+  }
+
+  .nav-text {
+    font-size: 10px;
+  }
+
+  .main-content {
+    padding: 12px 12px 20px;
+  }
+
+  .data-table {
+    min-width: 580px;
+  }
+}

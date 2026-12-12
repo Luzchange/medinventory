@@ -18,8 +18,9 @@ A standalone Windows desktop app lives in `desktop/` and shares the authoritativ
     npm run build:win
 
 Outputs:
-- `desktop/dist/MedInventory-1.0.0-Windows-Portable.exe` (single-file portable Windows executable)
-- `desktop/dist/win-unpacked/MedInventory.exe` (unpacked fast-launch Windows executable)
+- `desktop/dist/MedInventory-1.0.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
+- `desktop/dist/MedInventory-1.0.0-Windows-Portable.exe` (single-file zero-install portable executable)
+- `desktop/dist/win-unpacked/MedInventory.exe` (unpacked fast-launch executable)
 
 Data is stored locally in `%APPDATA%\MedInventory\medinventory.db` (or pass `--db-path=<path>`). Run verification tests with `npm test` and `node tests/test_exe_e2e.mjs dist/win-unpacked/MedInventory.exe`.
 

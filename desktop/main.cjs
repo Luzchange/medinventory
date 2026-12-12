@@ -1,7 +1,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, session, screen } = require('electron');
 
 let mainWindow = null;
 let service = null;
@@ -214,14 +214,18 @@ function createWindow() {
   const iconIco = path.join(__dirname, 'assets', 'icon.ico');
   const iconPath = fs.existsSync(iconIco) ? iconIco : (fs.existsSync(iconPng) ? iconPng : undefined);
 
+  const workArea = screen.getPrimaryDisplay().workAreaSize || { width: 1280, height: 800 };
+  const isCompactDisplay = workArea.width <= 1100 || workArea.height <= 720;
+
   mainWindow = new BrowserWindow({
-    width: 1300,
-    height: 860,
-    minWidth: 960,
-    minHeight: 660,
+    width: Math.min(1280, workArea.width),
+    height: Math.min(840, workArea.height),
+    minWidth: 460,
+    minHeight: 460,
     title: 'MedInventory — Clinical Drug Inventory & Chain of Custody',
     backgroundColor: '#F5F7FA',
     icon: iconPath,
+    autoHideMenuBar: isCompactDisplay,
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -235,6 +239,9 @@ function createWindow() {
 
   mainWindow.once('ready-to-show', () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
+      if (isCompactDisplay) {
+        mainWindow.maximize();
+      }
       mainWindow.show();
     }
   });
