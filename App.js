@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Image } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import ScannerScreen from './src/screens/ScannerScreen';
@@ -30,9 +30,14 @@ export default function App() {
 
         {/* Top Header */}
         <View style={s.header}>
-          <Text style={s.h}>MedInventory</Text>
-          <View style={s.headerSubRow}>
-            <Text style={s.headerSubtitle}>Clinical Drug Inventory & Chain of Custody</Text>
+          <View style={s.headerBrandRow}>
+            <Image source={require('./assets/icon.png')} style={s.headerLogo} />
+            <View>
+              <Text style={s.h}>MedInventory</Text>
+              <View style={s.headerSubRow}>
+                <Text style={s.headerSubtitle}>Clinical Drug Inventory & Chain of Custody</Text>
+              </View>
+            </View>
           </View>
         </View>
 
@@ -142,6 +147,8 @@ export default function App() {
 
 const s = StyleSheet.create({
   header: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 12, backgroundColor: c.primary, elevation: 4 },
+  headerBrandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  headerLogo: { width: 36, height: 36, borderRadius: 8 },
   h: { color: '#fff', fontSize: 19, fontWeight: '800', letterSpacing: 0.3 },
   headerSubRow: { flexDirection: 'row', alignItems: 'center', marginTop: 2 },
   headerSubtitle: { color: '#EBF8FA', fontSize: 11, fontWeight: '500' },
