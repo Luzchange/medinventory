@@ -1,0 +1,56 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+async function invoke(channel, ...args) {
+  const res = await ipcRenderer.invoke(channel, ...args);
+  if (!res || !res.ok) {
+    throw new Error((res && res.error) || `Operation failed: ${channel}`);
+  }
+  return res.data;
+}
+
+contextBridge.exposeInMainWorld('medInventory', {
+  app: {
+    info: () => invoke('app:info'),
+    openDataFolder: () => invoke('app:openDataFolder'),
+    showInFolder: (filePath) => invoke('app:showInFolder', filePath),
+    backupDb: (options) => invoke('app:backupDb', options),
+  },
+  meds: {
+    list: (search = '') => invoke('meds:list', search),
+    add: (payload) => invoke('meds:add', payload),
+    update: (id, payload) => invoke('meds:update', id, payload),
+    delete: (id) => invoke('meds:delete', id),
+    findByNdc: (ndc) => invoke('meds:findByNdc', ndc),
+    findByBarcode: (code) => invoke('meds:findByBarcode', code),
+    lookupBarcode: (rawCode) => invoke('meds:lookupBarcode', rawCode),
+  },
+  ledger: {
+    dashboard: (options = {}) => invoke('ledger:dashboard', options),
+    checkout: (payload) => invoke('ledger:checkout', payload),
+    return: (payload) => invoke('ledger:return', payload),
+    reconcile: (payload) => invoke('ledger:reconcile', payload),
+    unlinkedReturn: (payload) => invoke('ledger:unlinkedReturn', payload),
+    reversal: (payload) => invoke('ledger:reversal', payload),
+    outstanding: (search = '') => invoke('ledger:outstanding', search),
+    events: (options = {}) => invoke('ledger:events', options),
+    quarantine: (search = '') => invoke('ledger:quarantine', search),
+  },
+  csv: {
+    export: (type, options = {}) => invoke('csv:export', type, options),
+  },
+  onMenuNavigate: (cb) => {
+    const listener = (_e, tab) => cb(tab);
+    ipcRenderer.on('menu:navigate', listener);
+    return () => ipcRenderer.removeListener('menu:navigate', listener);
+  },
+  onMenuExport: (cb) => {
+    const listener = (_e, type) => cb(type);
+    ipcRenderer.on('menu:export', listener);
+    return () => ipcRenderer.removeListener('menu:export', listener);
+  },
+  onMenuBackup: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on('menu:backup', listener);
+    return () => ipcRenderer.removeListener('menu:backup', listener);
+  },
+});

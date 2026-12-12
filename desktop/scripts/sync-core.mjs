@@ -1,0 +1,43 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const desktopRoot = path.resolve(__dirname, '..');
+const srcRoot = path.resolve(desktopRoot, '..', 'src');
+const coreDir = path.join(desktopRoot, 'core');
+const vendorDir = path.join(desktopRoot, 'renderer', 'vendor');
+
+fs.mkdirSync(coreDir, { recursive: true });
+fs.mkdirSync(vendorDir, { recursive: true });
+
+// Keep desktop core logic 100% synced with the shared Expo source files
+const coreFiles = ['ledger.js', 'ndc.js', 'theme.js'];
+for (const file of coreFiles) {
+  const from = path.join(srcRoot, file);
+  const to = path.join(coreDir, file);
+  if (!fs.existsSync(from)) {
+    throw new Error(`Missing shared source file: ${from}`);
+  }
+  fs.copyFileSync(from, to);
+}
+
+// Mark desktop/core as ESM so Node/Electron loads shared ES modules cleanly without warnings
+fs.writeFileSync(
+  path.join(coreDir, 'package.json'),
+  JSON.stringify({ type: 'module' }, null, 2) + '\n',
+  'utf8'
+);
+
+// Copy @zxing/browser UMD bundle for offline webcam barcode scanning if installed
+const zxingCandidates = [
+  path.join(desktopRoot, 'node_modules', '@zxing', 'browser', 'umd', 'zxing-browser.min.js'),
+  path.join(desktopRoot, 'node_modules', '@zxing', 'browser', 'umd', 'index.min.js'),
+];
+const zxingSrc = zxingCandidates.find((p) => fs.existsSync(p));
+if (zxingSrc) {
+  fs.copyFileSync(zxingSrc, path.join(vendorDir, 'zxing-browser.min.js'));
+  console.log(`[sync-core] Synced core modules + ZXing browser bundle (${path.basename(zxingSrc)})`);
+} else {
+  console.log('[sync-core] Synced core modules (ZXing bundle not yet installed)');
+}

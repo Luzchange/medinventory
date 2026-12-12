@@ -52,6 +52,7 @@ import {
   getLineItemTallies,
   getInventoryDashboard,
   listOutstandingCheckouts,
+  listQuarantineStock,
 } from './src/ledger.js';
 
 async function initSchema(db) {
@@ -332,6 +333,69 @@ async function runTests() {
   const checkExpMed = await db.getFirstAsync('SELECT quantity FROM medications WHERE id = ?', [expMed.lastInsertRowId]);
   assert.equal(checkExpMed.quantity, 45, 'Available stock of expired drug must NOT have increased');
   console.log('[PASS] Expired drug safety policy enforced: automatically rerouted to quarantine.');
+
+  console.log('\n--- Test: Reversal of Checkout Restores Available and Closes Checkout ---');
+  const revCo = await processCheckout(db, {
+    items: [{ medication_id: medId, quantity: 10, lot_number: 'LOT-A1' }],
+    person_or_team: 'ER Pod B',
+    operation_id: 'op_rev_co_1',
+  });
+  const revCoEvent = await db.getFirstAsync(
+    "SELECT event_id, checkout_line_id FROM inventory_events WHERE checkout_id = ? AND event_type = 'checkout'",
+    [revCo.checkout_id]
+  );
+  const beforeRevMed = await db.getFirstAsync('SELECT quantity FROM medications WHERE id = ?', [medId]);
+  assert.equal(beforeRevMed.quantity, 78, 'Available should drop to 78 after checkout of 10');
+
+  await processReversal(db, {
+    target_event_id: revCoEvent.event_id,
+    reason: 'Duplicate scan entry',
+    operator: 'Auditor',
+    operation_id: 'op_rev_action_1',
+  });
+
+  const afterRevMed = await db.getFirstAsync('SELECT quantity FROM medications WHERE id = ?', [medId]);
+  const afterRevTallies = await getLineItemTallies(db, revCoEvent.checkout_line_id);
+  const afterRevHeader = await db.getFirstAsync('SELECT status FROM checkouts WHERE checkout_id = ?', [revCo.checkout_id]);
+  assert.equal(afterRevMed.quantity, 88, 'Available stock must return to 88 after reversing checkout');
+  assert.equal(afterRevTallies.outstanding, 0, 'Reversed checkout line must have 0 outstanding');
+  assert.equal(afterRevTallies.checked_out, 0, 'Reversed checkout line must have 0 effective checked_out');
+  assert.equal(afterRevHeader.status, 'closed', 'Reversed checkout must be closed');
+  await assert.rejects(
+    async () => processReversal(db, { target_event_id: revCoEvent.event_id, reason: 'Again' }),
+    /already been reversed/,
+    'Double reversal must be rejected'
+  );
+  console.log('[PASS] Checkout reversal restored stock, zeroed outstanding, closed header, and blocked double reversal.');
+
+  console.log('\n--- Test: Unlinked Return, Quarantine Listing & Reversal ---');
+  const unl = await processUnlinkedReturn(db, {
+    medication_id: medId,
+    quantity: 3,
+    lot_number: 'LOT-A1',
+    condition: 'opened',
+    reason: 'Found on crash cart without checkout record',
+    operator: 'Lead Pharmacist',
+    operation_id: 'op_unl_1',
+  });
+  const dupUnl = await processUnlinkedReturn(db, {
+    medication_id: medId,
+    quantity: 3,
+    reason: 'Duplicate click',
+    operation_id: 'op_unl_1',
+  });
+  assert.equal(dupUnl.duplicate, true, 'Duplicate unlinked return must be idempotent');
+  let qList = await listQuarantineStock(db);
+  assert.ok(qList.some(r => r.quantity === 3 && r.reason.includes('crash cart')), 'Unlinked return should appear in quarantine stock');
+
+  await processReversal(db, {
+    target_event_id: unl.event_id,
+    reason: 'Wrong medication selected',
+    operator: 'Lead Pharmacist',
+  });
+  qList = await listQuarantineStock(db);
+  assert.ok(!qList.some(r => r.reason.includes('crash cart')), 'Reversed unlinked return should no longer be active in quarantine stock');
+  console.log('[PASS] Unlinked return, idempotency, quarantine query, and reversal verified.');
 
   console.log('\n--- ALL TEST SUITES PASSED SUCCESSFULLY ---');
 }

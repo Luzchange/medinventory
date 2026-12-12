@@ -3,3 +3,6 @@ node_modules/
 dist/
 *.apk
 *.aab
+*.exe
+desktop/core/
+desktop/renderer/vendor/

@@ -1,0 +1,2051 @@
+/* MedInventory Windows Desktop Renderer */
+(() => {
+  const api = window.medInventory;
+
+  const state = {
+    tab: 'dash',
+    periodDays: 30,
+    appInfo: null,
+    operatorName: localStorage.getItem('medinv_operator') || 'Staff Nurse / Tech',
+    // Navigation context
+    preselectedCheckoutId: null,
+    // Screen local states
+    invSubTab: 'onhand', // 'onhand' | 'quarantine'
+    invSearch: '',
+    coSearch: '',
+    coSelectedMed: null,
+    retMode: 'return', // 'return' | 'account' | 'unlinked'
+    retSearch: '',
+    retSelectedItem: null,
+    retDisposition: 'usable',
+    retCondition: 'intact',
+    recType: 'consumption',
+    unlMedId: '',
+    unlCondition: 'unknown',
+    outSearch: '',
+    outOverdueOnly: false,
+    histTypeFilter: '',
+    histSearch: '',
+    // Scanner state
+    scanMode: 'lookup', // 'lookup' | 'form'
+    scanDrug: null,
+    scanForm: null,
+    webcamActive: false,
+    webcamControls: null,
+    webcamStream: null,
+    webcamDeviceId: '',
+  };
+
+  // ---------------- Utilities ----------------
+  function esc(val) {
+    return String(val == null ? '' : val)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function todayIso() {
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  function tomorrowIso() {
+    return new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  }
+
+  function expiryStatus(d) {
+    if (!d) return { label: 'No expiry', cls: 'badge-mute', expired: false };
+    const parsed = new Date(`${d}T00:00:00`);
+    const days = Math.floor((parsed - new Date()) / 86400000);
+    if (Number.isNaN(days)) return { label: d, cls: 'badge-mute', expired: false };
+    if (days < 0) return { label: `Expired ${d}`, cls: 'badge-danger', expired: true };
+    if (days <= 90) return { label: `Expires ${d} (${days}d)`, cls: 'badge-warn', expired: false };
+    return { label: `Expires ${d}`, cls: 'badge-ok', expired: false };
+  }
+
+  function eventBadge(type) {
+    switch (type) {
+      case 'checkout': return { cls: 'badge-primary', label: 'CHECK OUT', color: 'var(--primary)' };
+      case 'return_usable': return { cls: 'badge-ok', label: 'RETURN USABLE', color: 'var(--ok)' };
+      case 'return_quarantine': return { cls: 'badge-warn', label: 'QUARANTINE', color: 'var(--warn)' };
+      case 'unlinked_return': return { cls: 'badge-warn', label: 'UNLINKED RETURN', color: 'var(--warn)' };
+      case 'consumption': return { cls: 'badge-info', label: 'CONSUMED', color: 'var(--info)' };
+      case 'waste_loss': return { cls: 'badge-danger', label: 'WASTE / LOSS', color: 'var(--danger)' };
+      case 'correction_reversal': return { cls: 'badge-mute', label: 'REVERSAL', color: '#475569' };
+      default: return { cls: 'badge-mute', label: String(type || '').toUpperCase(), color: 'var(--mute)' };
+    }
+  }
+
+  function saveOperator(name) {
+    if (name && name.trim()) {
+      state.operatorName = name.trim();
+      localStorage.setItem('medinv_operator', state.operatorName);
+    }
+  }
+
+  // ---------------- Toasts ----------------
+  function showToast(message, type = 'info', action = null) {
+    const container = document.getElementById('toast-container');
+    while (container.children.length >= 2) {
+      container.removeChild(container.firstChild);
+    }
+    const toast = document.createElement('div');
+    toast.className = `toast toast-${type}`;
+    toast.innerHTML = `<span>${esc(message)}</span>`;
+    if (action && action.label && action.onClick) {
+      const btn = document.createElement('button');
+      btn.className = 'toast-action';
+      btn.textContent = action.label;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        action.onClick();
+        toast.remove();
+      });
+      toast.appendChild(btn);
+    }
+    const dismiss = document.createElement('button');
+    dismiss.className = 'toast-dismiss';
+    dismiss.setAttribute('aria-label', 'Dismiss');
+    dismiss.textContent = '×';
+    dismiss.addEventListener('click', () => toast.remove());
+    toast.appendChild(dismiss);
+    container.appendChild(toast);
+    setTimeout(() => {
+      if (toast.parentNode) toast.remove();
+    }, 4500);
+  }
+
+  // ---------------- Modal ----------------
+  let currentModalClose = null;
+
+  function openModal({ title, bodyHtml, buttons = [], onMount }) {
+    const backdrop = document.getElementById('modal-backdrop');
+    const titleEl = document.getElementById('modal-title');
+    const bodyEl = document.getElementById('modal-body');
+    const footerEl = document.getElementById('modal-footer');
+
+    titleEl.textContent = title;
+    bodyEl.innerHTML = bodyHtml;
+    footerEl.innerHTML = '';
+
+    for (const b of buttons) {
+      const btn = document.createElement('button');
+      btn.className = `btn ${b.cls || 'btn-outline'}`;
+      if (b.id) btn.id = b.id;
+      btn.textContent = b.label;
+      btn.addEventListener('click', async () => {
+        if (b.onClick) {
+          btn.disabled = true;
+          try {
+            const shouldClose = await b.onClick(bodyEl, btn);
+            if (shouldClose !== false) closeModal();
+          } finally {
+            btn.disabled = false;
+          }
+        } else {
+          closeModal();
+        }
+      });
+      footerEl.appendChild(btn);
+    }
+
+    backdrop.classList.remove('hidden');
+    if (onMount) onMount(bodyEl);
+    currentModalClose = closeModal;
+  }
+
+  function closeModal() {
+    document.getElementById('modal-backdrop').classList.add('hidden');
+    currentModalClose = null;
+  }
+
+  document.getElementById('modal-close-x').addEventListener('click', closeModal);
+  document.getElementById('modal-backdrop').addEventListener('click', (e) => {
+    if (e.target.id === 'modal-backdrop') closeModal();
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && currentModalClose) closeModal();
+  });
+
+  // ---------------- Webcam Cleanup ----------------
+  function stopWebcam() {
+    state.webcamActive = false;
+    if (state.webcamControls && typeof state.webcamControls.stop === 'function') {
+      try { state.webcamControls.stop(); } catch {}
+    }
+    state.webcamControls = null;
+    if (state.webcamStream) {
+      try {
+        state.webcamStream.getTracks().forEach((t) => t.stop());
+      } catch {}
+      state.webcamStream = null;
+    }
+  }
+
+  // ---------------- Sidebar Badges & Global Actions ----------------
+  async function refreshBadges() {
+    try {
+      const [meds, outList] = await Promise.all([
+        api.meds.list(''),
+        api.ledger.outstanding(''),
+      ]);
+      const stockBadge = document.getElementById('badge-stock');
+      stockBadge.textContent = String(meds.length);
+      stockBadge.classList.toggle('hidden', meds.length === 0);
+
+      const outBadge = document.getElementById('badge-outstanding');
+      const hasOverdue = outList.some((o) => o.is_overdue);
+      outBadge.textContent = String(outList.length);
+      outBadge.classList.toggle('hidden', outList.length === 0);
+      outBadge.classList.toggle('danger', hasOverdue);
+    } catch {
+      // non-fatal
+    }
+  }
+
+  async function runCsvExport(type, filters = {}) {
+    try {
+      const res = await api.csv.export(type, { filters });
+      if (res.canceled) return;
+      showToast(`Exported ${res.rowCount} rows to ${res.filename}`, 'ok', {
+        label: 'Show in Folder',
+        onClick: () => api.app.showInFolder(res.path),
+      });
+    } catch (err) {
+      showToast(`Export note: ${err.message}`, 'warn');
+    }
+  }
+
+  async function runBackupDb() {
+    try {
+      const res = await api.app.backupDb({});
+      if (res.canceled) return;
+      showToast(`Database backup saved (${Math.round(res.bytes / 1024)} KB)`, 'ok', {
+        label: 'Show in Folder',
+        onClick: () => api.app.showInFolder(res.path),
+      });
+    } catch (err) {
+      showToast(`Backup failed: ${err.message}`, 'error');
+    }
+  }
+
+  // ---------------- Navigation ----------------
+  async function navigate(tab, opts = {}) {
+    if (state.tab === 'scan' && tab !== 'scan') {
+      stopWebcam();
+    }
+    state.tab = tab;
+    if (opts.preselectedCheckoutId !== undefined) {
+      state.preselectedCheckoutId = opts.preselectedCheckoutId;
+      state.retSearch = opts.preselectedCheckoutId || '';
+      state.retMode = 'return';
+    }
+    if (opts.scanMode) {
+      state.scanMode = opts.scanMode;
+    }
+
+    document.querySelectorAll('.nav-item').forEach((el) => {
+      el.classList.toggle('active', el.dataset.tab === tab);
+    });
+
+    await renderActiveScreen();
+    await refreshBadges();
+  }
+
+  async function renderActiveScreen() {
+    const main = document.getElementById('main-content');
+    main.scrollTop = 0;
+
+    switch (state.tab) {
+      case 'dash': return renderDashboard(main);
+      case 'checkout': return renderCheckout(main);
+      case 'return': return renderReturn(main);
+      case 'outstanding': return renderOutstanding(main);
+      case 'inv': return renderInventory(main);
+      case 'history': return renderHistory(main);
+      case 'scan': return renderScan(main);
+      default: return renderDashboard(main);
+    }
+  }
+
+  // =========================================================================
+  // 1. HUB / DASHBOARD SCREEN
+  // =========================================================================
+  async function renderDashboard(main) {
+    const startDate = new Date(Date.now() - state.periodDays * 86400000).toISOString().slice(0, 10);
+    const dash = await api.ledger.dashboard({ startDate });
+
+    const qByMed = {};
+    (dash.quarantineByMed || []).forEach((r) => {
+      qByMed[r.medication_id] = (qByMed[r.medication_id] || 0) + Number(r.quarantine_qty || 0);
+    });
+
+    const medRows = (dash.availableByMed || []).map((m) => {
+      const outQty = Number((dash.outstandingByMed && dash.outstandingByMed[m.id]) || 0);
+      const qQty = Number(qByMed[m.id] || 0);
+      return `
+        <tr>
+          <td><strong>${esc(m.brand_name || m.generic_name || `Med #${m.id}`)}</strong></td>
+          <td>${esc(m.location || '—')}</td>
+          <td class="text-ok"><strong>${esc(m.available_qty)}</strong> ${esc(m.stock_unit)}</td>
+          <td class="${outQty > 0 ? 'text-warn' : 'text-mute'}"><strong>${outQty}</strong></td>
+          <td class="${qQty > 0 ? 'text-danger' : 'text-mute'}"><strong>${qQty}</strong></td>
+        </tr>
+      `;
+    }).join('');
+
+    main.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Inventory Hub</h1>
+          <p class="page-subtitle">Live authoritative stock balances &amp; clinical chain-of-custody overview</p>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary" id="dash-go-checkout">+ Check Out</button>
+          <button class="btn btn-ok" id="dash-go-return">↩ Return / Account</button>
+          <button class="btn btn-dark" id="dash-go-outstanding">📋 Outstanding</button>
+          <button class="btn btn-outline" id="dash-go-scan">📷 Scan / Add Drug</button>
+        </div>
+      </div>
+
+      <div class="section-title">Current Authoritative Stock Balances</div>
+      <div class="grid-4">
+        <div class="metric-card ok">
+          <div class="metric-label">Available Stock</div>
+          <div class="metric-value text-ok" id="metric-available">${dash.current.available}</div>
+          <div class="metric-sub">Physically on-hand &amp; ready for use</div>
+        </div>
+        <div class="metric-card warn">
+          <div class="metric-label">Outstanding</div>
+          <div class="metric-value text-warn" id="metric-outstanding">${dash.current.outstanding}</div>
+          <div class="metric-sub">Checked out, not yet returned/accounted</div>
+        </div>
+        <div class="metric-card danger">
+          <div class="metric-label">Quarantined</div>
+          <div class="metric-value text-danger" id="metric-quarantined">${dash.current.quarantined}</div>
+          <div class="metric-sub">Under review / non-dispensable</div>
+        </div>
+        <div class="metric-card ${dash.current.overdue_checkouts > 0 ? 'danger' : 'mute'}">
+          <div class="metric-label">Overdue Check-outs</div>
+          <div class="metric-value ${dash.current.overdue_checkouts > 0 ? 'text-danger' : 'text-mute'}" id="metric-overdue">${dash.current.overdue_checkouts}</div>
+          <div class="metric-sub">Past expected return date</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="section-title" style="margin-top:0">
+            <span>Movement Activity (Past ${state.periodDays} Days)</span>
+            <div class="pill-group">
+              ${[7, 30, 90].map((d) => `<button class="pill ${state.periodDays === d ? 'active' : ''}" data-period="${d}">${d}d</button>`).join('')}
+            </div>
+          </div>
+          <div class="activity-list">
+            <div class="activity-row">
+              <span>Total Checked Out</span>
+              <span class="activity-val text-primary" id="period-checked-out">${dash.period.checked_out}</span>
+            </div>
+            <div class="activity-row">
+              <span>Usable Returned (Restocked)</span>
+              <span class="activity-val text-ok" id="period-usable-returned">+${dash.period.usable_returned}</span>
+            </div>
+            <div class="activity-row">
+              <span>Quarantined Returns</span>
+              <span class="activity-val text-warn" id="period-quarantined-returned">${dash.period.quarantined_returned}</span>
+            </div>
+            <div class="activity-row">
+              <span>Confirmed Consumed</span>
+              <span class="activity-val text-info" id="period-consumed">${dash.period.consumed}</span>
+            </div>
+            <div class="activity-row">
+              <span>Wasted / Damaged / Lost</span>
+              <span class="activity-val text-danger" id="period-wasted">${dash.period.wasted_lost}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title" style="margin-top:0">Audit Reports &amp; CSV Exports</div>
+          <p class="item-sub" style="margin-bottom:14px">
+            Exports UTF-8 spreadsheets with BOM, CRLF line endings, and spreadsheet formula-injection protection.
+          </p>
+          <div style="display:flex; flex-direction:column; gap:10px">
+            <button class="btn btn-outline" id="export-balances-btn">📄 Export Stock Balances (CSV)</button>
+            <button class="btn btn-outline" id="export-outstanding-btn">📋 Export Outstanding Check-outs (CSV)</button>
+            <button class="btn btn-outline" id="export-history-btn">📜 Export Movement Ledger (CSV)</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-title">Stock Distribution by Medication</div>
+      <div class="card" style="padding:0; overflow:hidden">
+        ${medRows ? `
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Medication</th>
+                <th>Storage Location</th>
+                <th>Available</th>
+                <th>Outstanding</th>
+                <th>Quarantined</th>
+              </tr>
+            </thead>
+            <tbody>${medRows}</tbody>
+          </table>
+        ` : `<div class="empty-state" style="border:none">No medications in stock yet. Click <strong>Scan / Add Drug</strong> to register your first item.</div>`}
+      </div>
+    `;
+
+    main.querySelector('#dash-go-checkout').addEventListener('click', () => navigate('checkout'));
+    main.querySelector('#dash-go-return').addEventListener('click', () => navigate('return'));
+    main.querySelector('#dash-go-outstanding').addEventListener('click', () => navigate('outstanding'));
+    main.querySelector('#dash-go-scan').addEventListener('click', () => navigate('scan'));
+
+    main.querySelectorAll('[data-period]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.periodDays = Number(btn.dataset.period);
+        renderDashboard(main);
+      });
+    });
+
+    main.querySelector('#export-balances-btn').addEventListener('click', () => runCsvExport('balances'));
+    main.querySelector('#export-outstanding-btn').addEventListener('click', () => runCsvExport('outstanding'));
+    main.querySelector('#export-history-btn').addEventListener('click', () => runCsvExport('history'));
+  }
+
+  // =========================================================================
+  // 2. CHECK OUT SCREEN
+  // =========================================================================
+  async function renderCheckout(main) {
+    main.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Medication Check-Out</h1>
+          <p class="page-subtitle">Atomically deduct usable stock and establish clinical chain of custody</p>
+        </div>
+        <button class="btn btn-ghost" id="co-cancel-btn">Back to Hub</button>
+      </div>
+
+      <div class="grid-split">
+        <div class="card">
+          <div class="section-title" style="margin-top:0">1. Select Medication &amp; Lot</div>
+          <div class="field">
+            <input type="text" class="input" id="co-search" placeholder="Search by name, NDC, lot, location, or barcode..." value="${esc(state.coSearch)}" />
+          </div>
+          <div class="select-list" id="co-med-list"></div>
+        </div>
+
+        <div class="card">
+          <div id="co-selected-banner" class="banner hidden"></div>
+
+          <div class="section-title" style="margin-top:0">2. Check-Out Quantity</div>
+          <div class="field">
+            <div class="qty-row">
+              <input type="number" min="1" step="1" class="input input-lg" id="co-qty" placeholder="0" />
+              <span class="unit-tag" id="co-unit-tag">Unit</span>
+            </div>
+            <div class="item-sub" id="co-balance-preview" style="margin-top:6px"></div>
+          </div>
+
+          <div class="section-title">3. Accountability &amp; Destination</div>
+          <div class="field">
+            <label class="label" for="co-person">Receiving Person or Team *</label>
+            <input type="text" class="input" id="co-person" placeholder="e.g. ICU Night Team, Dr. Smith, Rapid Response" />
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label class="label" for="co-dest">Destination or Purpose</label>
+              <input type="text" class="input" id="co-dest" placeholder="e.g. Bed 4 Trauma, Clinic" />
+            </div>
+            <div class="field">
+              <label class="label" for="co-exp-date">Expected Return Date (Optional)</label>
+              <input type="date" class="input" id="co-exp-date" value="" />
+            </div>
+          </div>
+          <div class="field">
+            <label class="label" for="co-operator">Issuing Operator / Authenticated User</label>
+            <input type="text" class="input" id="co-operator" value="${esc(state.operatorName)}" />
+          </div>
+          <div class="field">
+            <label class="label" for="co-notes">Notes</label>
+            <textarea class="textarea" id="co-notes" placeholder="Specific clinical procedure or shift details..."></textarea>
+          </div>
+
+          <button class="btn btn-primary btn-lg" id="co-submit-btn">Confirm Check-Out</button>
+        </div>
+      </div>
+    `;
+
+    const listEl = main.querySelector('#co-med-list');
+    const searchEl = main.querySelector('#co-search');
+    const bannerEl = main.querySelector('#co-selected-banner');
+    const qtyEl = main.querySelector('#co-qty');
+    const unitTagEl = main.querySelector('#co-unit-tag');
+    const previewEl = main.querySelector('#co-balance-preview');
+
+    function updateSelectedUi() {
+      const m = state.coSelectedMed;
+      if (!m) {
+        bannerEl.classList.add('hidden');
+        unitTagEl.textContent = 'Unit';
+        previewEl.textContent = '';
+        return;
+      }
+      bannerEl.classList.remove('hidden');
+      bannerEl.innerHTML = `
+        <strong>Selected:</strong> ${esc(m.brand_name || m.generic_name || m.ndc)}
+        ${m.strength ? `(${esc(m.strength)})` : ''}<br/>
+        <strong>Lot:</strong> ${esc(m.lot_number || 'N/A')} ·
+        <strong>Available:</strong> <span class="text-ok"><strong>${m.quantity} ${esc(m.stock_unit)}</strong></span>
+      `;
+      unitTagEl.textContent = m.stock_unit || 'tablets';
+      const qVal = parseInt(qtyEl.value, 10);
+      if (qVal > 0) {
+        if (qVal > m.quantity) {
+          previewEl.innerHTML = `<span class="text-danger"><strong>Overdraw prevented:</strong> requested ${qVal} exceeds available ${m.quantity} ${esc(m.stock_unit)}.</span>`;
+        } else {
+          previewEl.innerHTML = `Available stock will decrease from <strong>${m.quantity}</strong> to <strong>${m.quantity - qVal} ${esc(m.stock_unit)}</strong>.`;
+        }
+      } else {
+        previewEl.textContent = `Maximum available: ${m.quantity} ${m.stock_unit}`;
+      }
+    }
+
+    async function loadList() {
+      const meds = await api.meds.list(state.coSearch);
+      if (state.coSelectedMed) {
+        const refreshed = meds.find((x) => x.id === state.coSelectedMed.id);
+        state.coSelectedMed = refreshed || state.coSelectedMed;
+      }
+      if (!meds.length) {
+        listEl.innerHTML = `<div class="empty-state">No medications found. Add medication in <strong>Scan / Add Drug</strong> first.</div>`;
+        updateSelectedUi();
+        return;
+      }
+      listEl.innerHTML = meds.map((m) => {
+        const isSel = state.coSelectedMed && state.coSelectedMed.id === m.id;
+        const st = expiryStatus(m.expiry_date);
+        const outOfStock = Number(m.quantity) <= 0;
+        return `
+          <div class="select-card ${isSel ? 'selected' : ''} ${outOfStock ? 'disabled' : ''}" data-med-id="${m.id}">
+            <div>
+              <div class="item-title">${esc(m.brand_name || m.generic_name || m.ndc)}</div>
+              <div class="item-sub">${esc(m.strength || '')} · Lot: ${esc(m.lot_number || 'N/A')} · NDC: <span class="mono">${esc(m.ndc)}</span></div>
+              <div class="item-sub">Loc: ${esc(m.location || 'General')} · <span class="badge ${st.cls}">${esc(st.label)}</span></div>
+            </div>
+            <div class="qty-box">
+              <div class="qty-num ${outOfStock ? 'text-danger' : 'text-ok'}">${m.quantity}</div>
+              <div class="qty-unit">${esc(m.stock_unit || 'tablets')}</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      listEl.querySelectorAll('[data-med-id]').forEach((card) => {
+        card.addEventListener('click', () => {
+          const id = Number(card.dataset.medId);
+          state.coSelectedMed = meds.find((x) => x.id === id) || null;
+          listEl.querySelectorAll('.select-card').forEach((c) => c.classList.remove('selected'));
+          card.classList.add('selected');
+          updateSelectedUi();
+        });
+      });
+
+      updateSelectedUi();
+    }
+
+    searchEl.addEventListener('input', () => {
+      state.coSearch = searchEl.value;
+      loadList();
+    });
+    qtyEl.addEventListener('input', updateSelectedUi);
+    main.querySelector('#co-cancel-btn').addEventListener('click', () => navigate('dash'));
+
+    main.querySelector('#co-submit-btn').addEventListener('click', () => {
+      const m = state.coSelectedMed;
+      if (!m) return showToast('Please select a medication to check out.', 'warn');
+      const qty = parseInt(qtyEl.value, 10);
+      if (!qty || qty <= 0 || String(qty) !== String(qtyEl.value).trim()) {
+        return showToast('Please enter a valid positive whole number quantity.', 'warn');
+      }
+      if (qty > m.quantity) {
+        return showToast(`Overdraw prevented: only ${m.quantity} ${m.stock_unit} available.`, 'error');
+      }
+      const person = main.querySelector('#co-person').value.trim();
+      if (!person) {
+        return showToast('Please specify the receiving person or clinical team.', 'warn');
+      }
+      const dest = main.querySelector('#co-dest').value.trim();
+      const expDate = main.querySelector('#co-exp-date').value.trim();
+      const operator = main.querySelector('#co-operator').value.trim() || 'Operator';
+      const notes = main.querySelector('#co-notes').value.trim();
+      saveOperator(operator);
+
+      openModal({
+        title: 'Confirm Check-Out',
+        bodyHtml: `
+          <p>Check out <strong>${qty} ${esc(m.stock_unit)}</strong> of <strong>${esc(m.brand_name || m.generic_name || m.ndc)}</strong> (Lot ${esc(m.lot_number || 'N/A')}) to <strong>${esc(person)}</strong>?</p>
+          <div class="banner">
+            Available stock will decrease atomically from <strong>${m.quantity}</strong> to <strong>${m.quantity - qty} ${esc(m.stock_unit)}</strong>.
+          </div>
+          ${dest ? `<div class="item-sub">Destination: ${esc(dest)}</div>` : ''}
+          ${expDate ? `<div class="item-sub">Expected Return: ${esc(expDate)}</div>` : ''}
+        `,
+        buttons: [
+          { label: 'Cancel', cls: 'btn-ghost' },
+          {
+            label: 'Confirm Check-Out',
+            id: 'modal-confirm-checkout',
+            cls: 'btn-primary',
+            onClick: async () => {
+              try {
+                const res = await api.ledger.checkout({
+                  items: [{
+                    medication_id: m.id,
+                    quantity: qty,
+                    lot_number: m.lot_number,
+                    source_location: m.location,
+                  }],
+                  person_or_team: person,
+                  destination: dest,
+                  expected_return_date: expDate,
+                  notes,
+                  operator,
+                });
+                state.coSelectedMed = null;
+                showToast(`Check-Out ${res.checkout_id} recorded atomically.`, 'ok');
+                await navigate('outstanding');
+              } catch (err) {
+                showToast(`Check-Out failed: ${err.message}`, 'error');
+                return false;
+              }
+            },
+          },
+        ],
+      });
+    });
+
+    await loadList();
+  }
+
+  // =========================================================================
+  // 3. RETURN & RECONCILIATION SCREEN (+ UNLINKED RETURN)
+  // =========================================================================
+  async function renderReturn(main) {
+    main.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Return &amp; Reconciliation</h1>
+          <p class="page-subtitle">Restock usable returns, quarantine compromised items, or account for consumed/wasted medication</p>
+        </div>
+        <button class="btn btn-ghost" id="ret-back-btn">Back to Hub</button>
+      </div>
+
+      <div class="segment-bar">
+        <button class="segment-btn ${state.retMode === 'return' ? 'active' : ''}" data-ret-mode="return" id="tab-mode-return">↩ Physical Return</button>
+        <button class="segment-btn ${state.retMode === 'account' ? 'active' : ''}" data-ret-mode="account" id="tab-mode-account">⚖️ Account for Non-Returned</button>
+        <button class="segment-btn ${state.retMode === 'unlinked' ? 'active' : ''}" data-ret-mode="unlinked" id="tab-mode-unlinked">📦 Unlinked Return (Quarantine)</button>
+      </div>
+
+      <div id="ret-body"></div>
+    `;
+
+    main.querySelector('#ret-back-btn').addEventListener('click', () => {
+      state.preselectedCheckoutId = null;
+      navigate('dash');
+    });
+
+    main.querySelectorAll('[data-ret-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.retMode = btn.dataset.retMode;
+        renderReturn(main);
+      });
+    });
+
+    const body = main.querySelector('#ret-body');
+    if (state.retMode === 'unlinked') {
+      await renderUnlinkedReturnPane(body);
+    } else {
+      await renderLinkedReturnPane(body);
+    }
+  }
+
+  async function renderLinkedReturnPane(container) {
+    container.innerHTML = `
+      <div class="grid-split">
+        <div class="card">
+          <div class="section-title" style="margin-top:0">1. Locate Outstanding Check-Out</div>
+          <div class="field">
+            <input type="text" class="input" id="ret-search" placeholder="Filter by Check-Out ID, medication, barcode, lot, or team..." value="${esc(state.retSearch)}" />
+          </div>
+          <div class="select-list" id="ret-out-list"></div>
+        </div>
+
+        <div class="card" id="ret-form-card">
+          <div class="empty-state" style="border:none">Select an outstanding check-out on the left to process a return or reconciliation.</div>
+        </div>
+      </div>
+    `;
+
+    const searchEl = container.querySelector('#ret-search');
+    const listEl = container.querySelector('#ret-out-list');
+    const formCard = container.querySelector('#ret-form-card');
+
+    function renderForm() {
+      const item = state.retSelectedItem;
+      if (!item) {
+        formCard.innerHTML = `<div class="empty-state" style="border:none">Select an outstanding check-out on the left to process a return or reconciliation.</div>`;
+        return;
+      }
+
+      const expInfo = expiryStatus(item.expiry_date);
+      const willAutoQuarantine =
+        state.retMode === 'return' &&
+        state.retDisposition === 'usable' &&
+        (expInfo.expired || ['opened', 'damaged', 'compromised'].includes(state.retCondition));
+
+      formCard.innerHTML = `
+        <div class="banner">
+          <strong>${esc(item.brand_name || item.generic_name || item.ndc)}</strong>
+          ${item.strength ? `(${esc(item.strength)})` : ''} · Lot ${esc(item.lot_number || 'N/A')}<br/>
+          <span class="mono">${esc(item.checkout_id)}</span> · Team: <strong>${esc(item.person_or_team)}</strong> ·
+          Remaining: <strong class="text-warn">${item.outstanding} ${esc(item.stock_unit)}</strong>
+        </div>
+
+        <div class="section-title" style="margin-top:0">2. Quantity to Process</div>
+        <div class="field">
+          <div class="qty-row">
+            <input type="number" min="1" max="${item.outstanding}" step="1" class="input input-lg" id="ret-qty" value="${item.outstanding}" />
+            <span class="unit-tag">${esc(item.stock_unit)}</span>
+            <button class="btn btn-outline" id="ret-fill-all">All (${item.outstanding})</button>
+          </div>
+        </div>
+
+        ${state.retMode === 'return' ? `
+          <div class="section-title">3. Return Disposition &amp; Condition</div>
+          <div class="field">
+            <div class="pill-group">
+              <button class="pill ${state.retDisposition === 'usable' ? 'active-ok' : ''}" data-disp="usable" id="disp-usable">✓ Usable (Restock)</button>
+              <button class="pill ${state.retDisposition === 'quarantined' ? 'active-warn' : ''}" data-disp="quarantined" id="disp-quarantined">⚠️ Quarantine (Review)</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="label">Container / Package Condition</label>
+            <div class="pill-group">
+              ${['intact', 'opened', 'damaged', 'compromised'].map((cond) => `
+                <button class="pill ${state.retCondition === cond ? 'active' : ''}" data-cond="${cond}" id="cond-${cond}">${cond}</button>
+              `).join('')}
+            </div>
+          </div>
+
+          ${willAutoQuarantine ? `
+            <div class="banner banner-warn">
+              <strong>Safety Policy Active:</strong> Non-intact or expired medication cannot be restocked as usable and will automatically route to <strong>Quarantine</strong>.
+            </div>
+          ` : ''}
+
+          <div class="field-row">
+            <div class="field">
+              <label class="label" for="ret-loc">Return Location</label>
+              <input type="text" class="input" id="ret-loc" placeholder="${esc(item.source_location || 'Pharmacy Shelf')}" value="${esc(item.source_location || '')}" />
+            </div>
+            <div class="field">
+              <label class="label" for="ret-operator">Receiving Operator</label>
+              <input type="text" class="input" id="ret-operator" value="${esc(state.operatorName)}" />
+            </div>
+          </div>
+          <div class="field">
+            <label class="label" for="ret-reason">Notes / Reason</label>
+            <input type="text" class="input" id="ret-reason" placeholder="Observation or return notes..." />
+          </div>
+
+          <button class="btn ${state.retDisposition === 'usable' ? 'btn-ok' : 'btn-warn'} btn-lg" id="ret-submit-btn">
+            Confirm ${state.retDisposition === 'usable' ? 'Usable Restock' : 'Quarantined Return'}
+          </button>
+        ` : `
+          <div class="section-title">3. Reconciliation Category</div>
+          <div class="field">
+            <div class="pill-group">
+              ${[
+                ['consumption', 'Consumed / Administered'],
+                ['waste', 'Wasted'],
+                ['damaged', 'Damaged'],
+                ['lost', 'Lost'],
+                ['other', 'Other'],
+              ].map(([t, l]) => `
+                <button class="pill ${state.recType === t ? 'active' : ''}" data-rectype="${t}" id="rectype-${t}">${l}</button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="label" for="rec-operator">Recording Operator</label>
+            <input type="text" class="input" id="rec-operator" value="${esc(state.operatorName)}" />
+          </div>
+
+          <div class="field">
+            <label class="label" for="rec-reason">
+              Explanation / Clinical Reason ${state.recType === 'consumption' ? '(Optional)' : '*'}
+            </label>
+            <textarea class="textarea" id="rec-reason" placeholder="Reason for waste, damage, loss, or administration details..."></textarea>
+          </div>
+
+          <button class="btn btn-danger btn-lg" id="rec-submit-btn">Commit Non-Returned Record</button>
+        `}
+      `;
+
+      const qtyInput = formCard.querySelector('#ret-qty');
+      formCard.querySelector('#ret-fill-all').addEventListener('click', () => {
+        qtyInput.value = String(item.outstanding);
+      });
+
+      if (state.retMode === 'return') {
+        formCard.querySelectorAll('[data-disp]').forEach((b) => {
+          b.addEventListener('click', () => {
+            const prevQty = qtyInput.value;
+            state.retDisposition = b.dataset.disp;
+            renderForm();
+            formCard.querySelector('#ret-qty').value = prevQty;
+          });
+        });
+        formCard.querySelectorAll('[data-cond]').forEach((b) => {
+          b.addEventListener('click', () => {
+            const prevQty = qtyInput.value;
+            state.retCondition = b.dataset.cond;
+            renderForm();
+            formCard.querySelector('#ret-qty').value = prevQty;
+          });
+        });
+
+        formCard.querySelector('#ret-submit-btn').addEventListener('click', () => {
+          const qty = parseInt(qtyInput.value, 10);
+          if (!qty || qty <= 0) return showToast('Enter a valid positive whole number.', 'warn');
+          if (qty > item.outstanding) return showToast(`Over-return prevented: only ${item.outstanding} ${item.stock_unit} outstanding.`, 'error');
+          const loc = formCard.querySelector('#ret-loc').value.trim();
+          const reason = formCard.querySelector('#ret-reason').value.trim();
+          const operator = formCard.querySelector('#ret-operator').value.trim() || 'Operator';
+          saveOperator(operator);
+
+          openModal({
+            title: 'Confirm Physical Return',
+            bodyHtml: `
+              <p>Process return of <strong>${qty} ${esc(item.stock_unit)}</strong> of <strong>${esc(item.brand_name || item.generic_name || item.ndc)}</strong> as <strong>${state.retDisposition.toUpperCase()}</strong> (${esc(state.retCondition)})?</p>
+              <div class="banner ${state.retDisposition === 'usable' ? 'banner-ok' : 'banner-warn'}">
+                ${state.retDisposition === 'usable'
+                  ? `Will restore <strong>+${qty} ${esc(item.stock_unit)}</strong> to usable stock (unless safety policy auto-quarantines).`
+                  : `Will hold <strong>${qty} ${esc(item.stock_unit)}</strong> in Quarantine. Usable stock will NOT increase.`}
+              </div>
+            `,
+            buttons: [
+              { label: 'Cancel', cls: 'btn-ghost' },
+              {
+                label: 'Confirm Return',
+                id: 'modal-confirm-return',
+                cls: state.retDisposition === 'usable' ? 'btn-ok' : 'btn-warn',
+                onClick: async () => {
+                  try {
+                    const res = await api.ledger.return({
+                      checkout_id: item.checkout_id,
+                      checkout_line_id: item.line_id,
+                      quantity: qty,
+                      disposition: state.retDisposition,
+                      condition: state.retCondition,
+                      reason,
+                      return_location: loc || item.source_location,
+                      operator,
+                    });
+                    if (res.autoQuarantined) {
+                      showToast(`Auto-quarantined: ${res.reason}`, 'warn');
+                    } else {
+                      showToast('Return processed and ledger updated.', 'ok');
+                    }
+                    state.retSelectedItem = null;
+                    state.preselectedCheckoutId = null;
+                    await navigate('outstanding');
+                  } catch (err) {
+                    showToast(`Return failed: ${err.message}`, 'error');
+                    return false;
+                  }
+                },
+              },
+            ],
+          });
+        });
+      } else {
+        formCard.querySelectorAll('[data-rectype]').forEach((b) => {
+          b.addEventListener('click', () => {
+            const prevQty = qtyInput.value;
+            state.recType = b.dataset.rectype;
+            renderForm();
+            formCard.querySelector('#ret-qty').value = prevQty;
+          });
+        });
+
+        formCard.querySelector('#rec-submit-btn').addEventListener('click', () => {
+          const qty = parseInt(qtyInput.value, 10);
+          if (!qty || qty <= 0) return showToast('Enter a valid positive whole number.', 'warn');
+          if (qty > item.outstanding) return showToast(`Over-reconciliation prevented: only ${item.outstanding} ${item.stock_unit} outstanding.`, 'error');
+          const reason = formCard.querySelector('#rec-reason').value.trim();
+          if (state.recType !== 'consumption' && !reason) {
+            return showToast(`An explanation/reason is required when recording ${state.recType}.`, 'warn');
+          }
+          const operator = formCard.querySelector('#rec-operator').value.trim() || 'Operator';
+          saveOperator(operator);
+
+          openModal({
+            title: 'Confirm Accountability Record',
+            bodyHtml: `
+              <p>Record <strong>${qty} ${esc(item.stock_unit)}</strong> of <strong>${esc(item.brand_name || item.generic_name || item.ndc)}</strong> as <strong>${state.recType.toUpperCase()}</strong>?</p>
+              <div class="banner banner-danger">
+                This medication exits active supply permanently and reduces outstanding quantity from <strong>${item.outstanding}</strong> to <strong>${item.outstanding - qty}</strong>.
+              </div>
+            `,
+            buttons: [
+              { label: 'Cancel', cls: 'btn-ghost' },
+              {
+                label: 'Commit Record',
+                id: 'modal-confirm-reconcile',
+                cls: 'btn-danger',
+                onClick: async () => {
+                  try {
+                    await api.ledger.reconcile({
+                      checkout_id: item.checkout_id,
+                      checkout_line_id: item.line_id,
+                      quantity: qty,
+                      type: state.recType,
+                      reason,
+                      operator,
+                    });
+                    showToast('Reconciliation recorded in audit ledger.', 'ok');
+                    state.retSelectedItem = null;
+                    state.preselectedCheckoutId = null;
+                    await navigate('outstanding');
+                  } catch (err) {
+                    showToast(`Reconciliation failed: ${err.message}`, 'error');
+                    return false;
+                  }
+                },
+              },
+            ],
+          });
+        });
+      }
+    }
+
+    async function loadList() {
+      const list = await api.ledger.outstanding(state.retSearch);
+      // Enrich expiry_date from medication catalogue for accurate UI preview
+      const meds = await api.meds.list('');
+      const medMap = Object.fromEntries(meds.map((m) => [m.id, m]));
+      list.forEach((item) => {
+        if (medMap[item.medication_id]) {
+          item.expiry_date = medMap[item.medication_id].expiry_date;
+        }
+      });
+
+      if (state.preselectedCheckoutId) {
+        const match = list.find((l) => l.checkout_id === state.preselectedCheckoutId);
+        if (match) state.retSelectedItem = match;
+      } else if (state.retSelectedItem) {
+        const refreshed = list.find((l) => l.line_id === state.retSelectedItem.line_id);
+        state.retSelectedItem = refreshed || null;
+      }
+
+      if (!list.length) {
+        listEl.innerHTML = `<div class="empty-state">No outstanding check-outs matching filter.</div>`;
+        renderForm();
+        return;
+      }
+
+      listEl.innerHTML = list.map((item) => {
+        const isSel = state.retSelectedItem && state.retSelectedItem.line_id === item.line_id;
+        return `
+          <div class="select-card ${isSel ? 'selected' : ''} ${item.is_overdue ? 'overdue' : ''}" data-line-id="${esc(item.line_id)}">
+            <div>
+              <div class="item-title">${esc(item.brand_name || item.generic_name || item.ndc)}</div>
+              <div class="item-sub">ID: <span class="mono">${esc(item.checkout_id)}</span></div>
+              <div class="item-sub">Team: <strong>${esc(item.person_or_team)}</strong> · Dest: ${esc(item.destination || 'N/A')}</div>
+              <div class="item-sub">Out: ${item.checked_out} | Ret: ${item.returned_usable} | Quar: ${item.returned_quarantine} | Used: ${item.consumed} | Waste: ${item.wasted_lost}</div>
+              ${item.is_overdue ? `<div class="item-sub text-danger"><strong>⚠️ OVERDUE (Exp: ${esc(item.expected_return_date)})</strong></div>` : ''}
+            </div>
+            <div class="qty-box">
+              <div class="qty-num text-warn">${item.outstanding}</div>
+              <div class="qty-unit">${esc(item.stock_unit)} out</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      listEl.querySelectorAll('[data-line-id]').forEach((card) => {
+        card.addEventListener('click', () => {
+          const lineId = card.dataset.lineId;
+          state.retSelectedItem = list.find((x) => x.line_id === lineId) || null;
+          listEl.querySelectorAll('.select-card').forEach((c) => c.classList.remove('selected'));
+          card.classList.add('selected');
+          renderForm();
+        });
+      });
+
+      renderForm();
+    }
+
+    searchEl.addEventListener('input', () => {
+      state.retSearch = searchEl.value;
+      loadList();
+    });
+
+    await loadList();
+  }
+
+  async function renderUnlinkedReturnPane(container) {
+    const meds = await api.meds.list('');
+    if (!meds.length) {
+      container.innerHTML = `<div class="empty-state">Add medications to inventory before logging an unlinked return.</div>`;
+      return;
+    }
+    const selectedId = state.unlMedId || String(meds[0].id);
+    container.innerHTML = `
+      <div class="card" style="max-width:680px">
+        <div class="banner banner-warn">
+          <strong>Unlinked Return Safety Protocol:</strong> Medication returned without an attributable check-out record is automatically routed to <strong>Quarantine</strong> pending pharmacist review. Available stock will NOT increase.
+        </div>
+        <div class="field">
+          <label class="label" for="unl-med">Medication *</label>
+          <select class="select" id="unl-med">
+            ${meds.map((m) => `<option value="${m.id}" ${String(m.id) === selectedId ? 'selected' : ''}>${esc(m.brand_name || m.generic_name || m.ndc)} ${m.strength ? `(${esc(m.strength)})` : ''} — Lot: ${esc(m.lot_number || 'N/A')} [${esc(m.stock_unit)}]</option>`).join('')}
+          </select>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label class="label" for="unl-qty">Quantity Returned *</label>
+            <input type="number" min="1" step="1" class="input" id="unl-qty" placeholder="1" />
+          </div>
+          <div class="field">
+            <label class="label" for="unl-lot">Lot Number (Optional override)</label>
+            <input type="text" class="input" id="unl-lot" placeholder="Uses catalogue lot if blank" />
+          </div>
+        </div>
+        <div class="field">
+          <label class="label">Package Condition</label>
+          <div class="pill-group">
+            ${['unknown', 'intact', 'opened', 'damaged', 'compromised'].map((cond) => `
+              <button class="pill ${state.unlCondition === cond ? 'active' : ''}" data-unl-cond="${cond}">${cond}</button>
+            `).join('')}
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label class="label" for="unl-loc">Quarantine Location</label>
+            <input type="text" class="input" id="unl-loc" value="Quarantine Area" />
+          </div>
+          <div class="field">
+            <label class="label" for="unl-operator">Received By</label>
+            <input type="text" class="input" id="unl-operator" value="${esc(state.operatorName)}" />
+          </div>
+        </div>
+        <div class="field">
+          <label class="label" for="unl-reason">Reason &amp; Authorization Explanation *</label>
+          <textarea class="textarea" id="unl-reason" placeholder="Explain source of unlinked return and supervisor review details..."></textarea>
+        </div>
+        <button class="btn btn-warn btn-lg" id="unl-submit-btn">Log Unlinked Return to Quarantine</button>
+      </div>
+    `;
+
+    container.querySelectorAll('[data-unl-cond]').forEach((b) => {
+      b.addEventListener('click', () => {
+        state.unlCondition = b.dataset.unlCond;
+        state.unlMedId = container.querySelector('#unl-med').value;
+        renderUnlinkedReturnPane(container);
+      });
+    });
+
+    container.querySelector('#unl-submit-btn').addEventListener('click', async () => {
+      const medId = Number(container.querySelector('#unl-med').value);
+      const qty = parseInt(container.querySelector('#unl-qty').value, 10);
+      const lot = container.querySelector('#unl-lot').value.trim();
+      const loc = container.querySelector('#unl-loc').value.trim() || 'Quarantine Area';
+      const operator = container.querySelector('#unl-operator').value.trim() || 'Operator';
+      const reason = container.querySelector('#unl-reason').value.trim();
+      saveOperator(operator);
+
+      if (!qty || qty <= 0) return showToast('Enter a positive whole quantity.', 'warn');
+      if (!reason) return showToast('Reason & authorization explanation is required.', 'warn');
+
+      try {
+        await api.ledger.unlinkedReturn({
+          medication_id: medId,
+          quantity: qty,
+          lot_number: lot,
+          condition: state.unlCondition,
+          location: loc,
+          reason,
+          operator,
+        });
+        showToast('Unlinked return placed into Quarantine and recorded in ledger.', 'warn');
+        state.invSubTab = 'quarantine';
+        await navigate('inv');
+      } catch (err) {
+        showToast(`Failed: ${err.message}`, 'error');
+      }
+    });
+  }
+
+  // =========================================================================
+  // 4. OUTSTANDING CHECK-OUTS SCREEN
+  // =========================================================================
+  async function renderOutstanding(main) {
+    main.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Outstanding Check-Outs</h1>
+          <p class="page-subtitle">Active medication currently checked out and pending return or accountability reconciliation</p>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary" id="out-new-co">+ New Check-Out</button>
+          <button class="btn btn-outline" id="out-export-btn">Export CSV</button>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <input type="text" class="input" style="flex:1; min-width:240px" id="out-search" placeholder="Search team, medication, Check-Out ID, NDC, or lot..." value="${esc(state.outSearch)}" />
+        <div class="pill-group">
+          <button class="pill ${!state.outOverdueOnly ? 'active' : ''}" id="out-filter-all">All Active</button>
+          <button class="pill ${state.outOverdueOnly ? 'active-danger' : ''}" id="out-filter-overdue">Overdue Only</button>
+        </div>
+      </div>
+
+      <div id="out-list"></div>
+    `;
+
+    const listEl = main.querySelector('#out-list');
+    const searchEl = main.querySelector('#out-search');
+
+    async function loadList() {
+      let rows = await api.ledger.outstanding(state.outSearch);
+      if (state.outOverdueOnly) rows = rows.filter((r) => r.is_overdue);
+
+      if (!rows.length) {
+        listEl.innerHTML = `<div class="empty-state">${state.outOverdueOnly ? 'No overdue check-outs found.' : 'All check-outs are reconciled! No outstanding medications.'}</div>`;
+        return;
+      }
+
+      listEl.innerHTML = `<div style="display:flex; flex-direction:column; gap:10px">` + rows.map((item) => `
+        <div class="card" style="${item.is_overdue ? 'border-color:var(--danger); border-left:5px solid var(--danger);' : ''}">
+          <div style="display:flex; justify-content:space-between; gap:16px; align-items:flex-start">
+            <div style="flex:1">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap">
+                <span class="item-title" style="font-size:16px">${esc(item.brand_name || item.generic_name || item.ndc)}</span>
+                ${item.strength ? `<span class="item-sub">${esc(item.strength)}</span>` : ''}
+                ${item.is_overdue ? `<span class="badge badge-danger">OVERDUE</span>` : ''}
+                <span class="badge ${item.status === 'partially_reconciled' ? 'badge-info' : 'badge-warn'}">${esc(item.status.replace('_', ' '))}</span>
+              </div>
+              <div class="item-sub" style="margin-top:4px">
+                Check-Out ID: <span class="mono">${esc(item.checkout_id)}</span> ·
+                Issued To: <strong>${esc(item.person_or_team)}</strong> ·
+                Destination: ${esc(item.destination || 'Unspecified')}
+              </div>
+              <div class="item-sub">
+                Lot: ${esc(item.lot_number || 'N/A')} · Source Loc: ${esc(item.source_location || 'N/A')} ·
+                Issued At: ${esc(item.created_at)}
+                ${item.expected_return_date ? ` · Expected Return: <strong class="${item.is_overdue ? 'text-danger' : ''}">${esc(item.expected_return_date)}</strong>` : ''}
+              </div>
+              <div class="tally-row">
+                <span class="tally-chip">Out: <strong>${item.checked_out}</strong></span>
+                <span class="tally-chip">Ret Usable: <strong class="text-ok">${item.returned_usable}</strong></span>
+                <span class="tally-chip">Quarantined: <strong class="text-warn">${item.returned_quarantine}</strong></span>
+                <span class="tally-chip">Consumed: <strong class="text-info">${item.consumed}</strong></span>
+                <span class="tally-chip">Waste/Loss: <strong class="text-danger">${item.wasted_lost}</strong></span>
+              </div>
+            </div>
+            <div style="display:flex; flex-direction:column; align-items:flex-end; gap:10px; flex-shrink:0">
+              <div class="qty-box">
+                <div class="qty-num text-warn">${item.outstanding}</div>
+                <div class="qty-unit">${esc(item.stock_unit)} remaining</div>
+              </div>
+              <button class="btn btn-primary btn-sm" data-reconcile-id="${esc(item.checkout_id)}">Reconcile →</button>
+            </div>
+          </div>
+        </div>
+      `).join('') + `</div>`;
+
+      listEl.querySelectorAll('[data-reconcile-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          navigate('return', { preselectedCheckoutId: btn.dataset.reconcileId });
+        });
+      });
+    }
+
+    searchEl.addEventListener('input', () => {
+      state.outSearch = searchEl.value;
+      loadList();
+    });
+    main.querySelector('#out-filter-all').addEventListener('click', () => {
+      state.outOverdueOnly = false;
+      renderOutstanding(main);
+    });
+    main.querySelector('#out-filter-overdue').addEventListener('click', () => {
+      state.outOverdueOnly = true;
+      renderOutstanding(main);
+    });
+    main.querySelector('#out-new-co').addEventListener('click', () => navigate('checkout'));
+    main.querySelector('#out-export-btn').addEventListener('click', () => runCsvExport('outstanding'));
+
+    await loadList();
+  }
+
+  // =========================================================================
+  // 5. STOCK / INVENTORY SCREEN (+ QUARANTINE STOCK TAB)
+  // =========================================================================
+  async function renderInventory(main) {
+    main.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Stock Inventory</h1>
+          <p class="page-subtitle">Manage on-hand usable stock lots, expiry tracking, and quarantined medication holdings</p>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary" id="inv-add-btn">+ Scan / Add Medication</button>
+          <button class="btn btn-outline" id="inv-export-btn">Export CSV</button>
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px">
+        <div class="segment-bar" style="margin-bottom:0">
+          <button class="segment-btn ${state.invSubTab === 'onhand' ? 'active' : ''}" id="inv-tab-onhand">📦 On-Hand Usable Stock</button>
+          <button class="segment-btn ${state.invSubTab === 'quarantine' ? 'active' : ''}" id="inv-tab-quarantine">⚠️ Quarantined Holdings</button>
+        </div>
+        <input type="text" class="input" style="max-width:360px" id="inv-search" placeholder="Search name, NDC, lot, location, barcode..." value="${esc(state.invSearch)}" />
+      </div>
+
+      <div id="inv-list"></div>
+    `;
+
+    const listEl = main.querySelector('#inv-list');
+    const searchEl = main.querySelector('#inv-search');
+
+    function openEditModal(item) {
+      openModal({
+        title: `Edit: ${item.brand_name || item.generic_name || item.ndc}`,
+        bodyHtml: `
+          <div class="item-sub" style="margin-bottom:12px">
+            NDC: <span class="mono">${esc(item.ndc)}</span> ${item.strength ? `· ${esc(item.strength)}` : ''}
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label class="label" for="edit-qty">Physical Quantity Available</label>
+              <input type="number" min="0" step="1" class="input" id="edit-qty" value="${item.quantity}" />
+            </div>
+            <div class="field">
+              <label class="label" for="edit-unit">Stock Unit</label>
+              <input type="text" class="input" id="edit-unit" value="${esc(item.stock_unit || 'tablets')}" placeholder="tablets, vials, mL..." />
+            </div>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label class="label" for="edit-lot">Lot Number</label>
+              <input type="text" class="input" id="edit-lot" value="${esc(item.lot_number || '')}" />
+            </div>
+            <div class="field">
+              <label class="label" for="edit-exp">Expiry Date (YYYY-MM-DD)</label>
+              <input type="date" class="input" id="edit-exp" value="${esc(item.expiry_date || '')}" />
+            </div>
+          </div>
+          <div class="field">
+            <label class="label" for="edit-loc">Storage Location</label>
+            <input type="text" class="input" id="edit-loc" value="${esc(item.location || '')}" />
+          </div>
+          <div class="field">
+            <label class="label" for="edit-notes">Notes</label>
+            <textarea class="textarea" id="edit-notes">${esc(item.notes || '')}</textarea>
+          </div>
+        `,
+        buttons: [
+          {
+            label: 'Delete',
+            id: 'modal-delete-med',
+            cls: 'btn-danger',
+            onClick: async () => {
+              try {
+                await api.meds.delete(item.id);
+                showToast('Medication deleted from catalogue.', 'ok');
+                await loadList();
+                await refreshBadges();
+              } catch (err) {
+                showToast(err.message, 'error');
+                return false;
+              }
+            },
+          },
+          { label: 'Cancel', cls: 'btn-ghost' },
+          {
+            label: 'Save Changes',
+            id: 'modal-save-med',
+            cls: 'btn-primary',
+            onClick: async (bodyEl) => {
+              const qty = parseInt(bodyEl.querySelector('#edit-qty').value, 10);
+              if (Number.isNaN(qty) || qty < 0) {
+                showToast('Quantity must be a non-negative whole integer.', 'warn');
+                return false;
+              }
+              try {
+                await api.meds.update(item.id, {
+                  quantity: qty,
+                  stock_unit: bodyEl.querySelector('#edit-unit').value.trim() || 'tablets',
+                  lot_number: bodyEl.querySelector('#edit-lot').value.trim(),
+                  expiry_date: bodyEl.querySelector('#edit-exp').value.trim(),
+                  location: bodyEl.querySelector('#edit-loc').value.trim(),
+                  notes: bodyEl.querySelector('#edit-notes').value.trim(),
+                });
+                showToast('Medication updated.', 'ok');
+                await loadList();
+                await refreshBadges();
+              } catch (err) {
+                showToast(`Update failed: ${err.message}`, 'error');
+                return false;
+              }
+            },
+          },
+        ],
+      });
+    }
+
+    async function loadList() {
+      if (state.invSubTab === 'quarantine') {
+        const qRows = await api.ledger.quarantine(state.invSearch);
+        if (!qRows.length) {
+          listEl.innerHTML = `<div class="empty-state">No medications currently held in Quarantine.</div>`;
+          return;
+        }
+        listEl.innerHTML = `
+          <div class="card" style="padding:0; overflow:hidden">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Medication</th>
+                  <th>Lot</th>
+                  <th>Qty Held</th>
+                  <th>Condition</th>
+                  <th>Location</th>
+                  <th>Reason &amp; Source</th>
+                  <th>Received</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${qRows.map((q) => `
+                  <tr>
+                    <td>
+                      <strong>${esc(q.brand_name || q.generic_name || `Med #${q.medication_id}`)}</strong>
+                      <div class="item-sub">${esc(q.strength || '')} · NDC ${esc(q.ndc || 'N/A')}</div>
+                    </td>
+                    <td>${esc(q.lot_number || 'N/A')}</td>
+                    <td><strong class="text-danger">${q.quantity}</strong> ${esc(q.stock_unit)}</td>
+                    <td><span class="badge badge-warn">${esc(q.condition || 'unknown')}</span></td>
+                    <td>${esc(q.location || 'Quarantine')}</td>
+                    <td>
+                      <div>${esc(q.reason || '—')}</div>
+                      <div class="item-sub mono">${q.checkout_id ? `Checkout: ${esc(q.checkout_id)}` : 'Unlinked Return'}</div>
+                    </td>
+                    <td>
+                      <div>${esc(q.received_by)}</div>
+                      <div class="item-sub">${esc(q.created_at)}</div>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        `;
+        return;
+      }
+
+      const rows = await api.meds.list(state.invSearch);
+      if (!rows.length) {
+        listEl.innerHTML = `<div class="empty-state">No medications yet. Click <strong>Scan / Add Medication</strong> to get started.</div>`;
+        return;
+      }
+
+      listEl.innerHTML = `
+        <div class="card" style="padding:0; overflow:hidden">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Medication</th>
+                <th>NDC / Barcode</th>
+                <th>Lot &amp; Location</th>
+                <th>Expiry Status</th>
+                <th style="text-align:right">Available</th>
+                <th style="text-align:right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.map((item) => {
+                const st = expiryStatus(item.expiry_date);
+                return `
+                  <tr class="clickable" data-edit-med="${item.id}">
+                    <td>
+                      <strong>${esc(item.brand_name || item.generic_name || item.ndc)}</strong>
+                      ${item.generic_name && item.brand_name && item.generic_name !== item.brand_name ? `<div class="item-sub">${esc(item.generic_name)}</div>` : ''}
+                      ${item.strength ? `<div class="item-sub">${esc(item.strength)}</div>` : ''}
+                    </td>
+                    <td>
+                      <div class="mono">${esc(item.ndc)}</div>
+                      ${item.barcode ? `<div class="item-sub mono">${esc(item.barcode)}</div>` : ''}
+                    </td>
+                    <td>
+                      <div>Lot: <strong>${esc(item.lot_number || 'N/A')}</strong></div>
+                      <div class="item-sub">${esc(item.location || 'No location')}</div>
+                    </td>
+                    <td><span class="badge ${st.cls}">${esc(st.label)}</span></td>
+                    <td style="text-align:right">
+                      <div class="qty-num text-primary" style="font-size:20px">${item.quantity}</div>
+                      <div class="qty-unit">${esc(item.stock_unit || 'tablets')}</div>
+                      ${Number(item.quarantined_quantity) > 0 ? `<div style="margin-top:3px"><span class="badge badge-danger">${item.quarantined_quantity} quarantined</span></div>` : ''}
+                    </td>
+                    <td style="text-align:right">
+                      <button class="btn btn-outline btn-sm" data-btn-edit="${item.id}">Edit</button>
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+
+      listEl.querySelectorAll('[data-edit-med]').forEach((tr) => {
+        tr.addEventListener('click', () => {
+          const id = Number(tr.dataset.editMed);
+          const item = rows.find((r) => r.id === id);
+          if (item) openEditModal(item);
+        });
+      });
+    }
+
+    searchEl.addEventListener('input', () => {
+      state.invSearch = searchEl.value;
+      loadList();
+    });
+    main.querySelector('#inv-tab-onhand').addEventListener('click', () => {
+      state.invSubTab = 'onhand';
+      renderInventory(main);
+    });
+    main.querySelector('#inv-tab-quarantine').addEventListener('click', () => {
+      state.invSubTab = 'quarantine';
+      renderInventory(main);
+    });
+    main.querySelector('#inv-add-btn').addEventListener('click', () => navigate('scan'));
+    main.querySelector('#inv-export-btn').addEventListener('click', () => runCsvExport('balances'));
+
+    await loadList();
+  }
+
+  // =========================================================================
+  // 6. AUDIT LEDGER / HISTORY SCREEN
+  // =========================================================================
+  async function renderHistory(main) {
+    main.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Audit Movement Ledger</h1>
+          <p class="page-subtitle">Immutable append-only chain-of-custody log with linked audit reversals</p>
+        </div>
+        <button class="btn btn-outline" id="hist-export-btn">Export Movement CSV</button>
+      </div>
+
+      <div class="toolbar">
+        <div class="pill-group" style="flex:1">
+          ${[
+            ['', 'All Movements'],
+            ['checkout', 'Check-outs'],
+            ['return_usable', 'Usable Returns'],
+            ['return_quarantine', 'Quarantined'],
+            ['consumption', 'Consumed'],
+            ['waste_loss', 'Waste & Loss'],
+            ['unlinked_return', 'Unlinked Returns'],
+            ['correction_reversal', 'Reversals'],
+          ].map(([t, l]) => `<button class="pill ${state.histTypeFilter === t ? 'active' : ''}" data-hist-type="${t}">${l}</button>`).join('')}
+        </div>
+        <input type="text" class="input" style="max-width:260px" id="hist-search" placeholder="Filter medication, team, ID..." value="${esc(state.histSearch)}" />
+      </div>
+
+      <div id="hist-list"></div>
+    `;
+
+    const listEl = main.querySelector('#hist-list');
+    const searchEl = main.querySelector('#hist-search');
+
+    function openReversalModal(ev) {
+      openModal({
+        title: 'Audit Correction / Reversal',
+        bodyHtml: `
+          <div class="banner banner-danger">
+            Reversing event <span class="mono"><strong>${esc(ev.event_id)}</strong></span>
+            (${esc(ev.event_type)} — <strong>${ev.quantity} ${esc(ev.stock_unit)}</strong> of ${esc(ev.brand_name || ev.generic_name || `Med #${ev.medication_id}`)})
+          </div>
+          <p class="item-sub" style="margin-bottom:12px">
+            Original entries are never deleted. A linked <span class="mono">correction_reversal</span> event will be appended and stock balances updated atomically.
+          </p>
+          <div class="field">
+            <label class="label" for="rev-operator">Auditor / Operator</label>
+            <input type="text" class="input" id="rev-operator" value="${esc(state.operatorName)}" />
+          </div>
+          <div class="field">
+            <label class="label" for="rev-reason">Clinical / Administrative Reason *</label>
+            <textarea class="textarea" id="rev-reason" placeholder="e.g. Data entry error, duplicate scan, wrong lot selected..."></textarea>
+          </div>
+        `,
+        buttons: [
+          { label: 'Cancel', cls: 'btn-ghost' },
+          {
+            label: 'Commit Reversal',
+            id: 'modal-commit-reversal',
+            cls: 'btn-danger',
+            onClick: async (bodyEl) => {
+              const reason = bodyEl.querySelector('#rev-reason').value.trim();
+              const operator = bodyEl.querySelector('#rev-operator').value.trim() || 'Clinical Auditor';
+              if (!reason) {
+                showToast('A clinical or administrative reason is required for reversal.', 'warn');
+                return false;
+              }
+              saveOperator(operator);
+              try {
+                await api.ledger.reversal({
+                  target_event_id: ev.event_id,
+                  reason,
+                  operator,
+                });
+                showToast(`Linked reversal recorded for ${ev.event_id}.`, 'ok');
+                await loadEvents();
+                await refreshBadges();
+              } catch (err) {
+                showToast(`Reversal failed: ${err.message}`, 'error');
+                return false;
+              }
+            },
+          },
+        ],
+      });
+    }
+
+    async function loadEvents() {
+      let events = await api.ledger.events({
+        limit: 300,
+        eventType: state.histTypeFilter || undefined,
+      });
+      const q = state.histSearch.trim().toLowerCase();
+      if (q) {
+        events = events.filter((e) =>
+          [e.event_id, e.checkout_id, e.brand_name, e.generic_name, e.lot_number, e.person_or_team, e.reason, e.recorded_by]
+            .some((f) => String(f || '').toLowerCase().includes(q))
+        );
+      }
+
+      if (!events.length) {
+        listEl.innerHTML = `<div class="empty-state">No transaction events recorded matching filter.</div>`;
+        return;
+      }
+
+      listEl.innerHTML = `<div style="display:flex; flex-direction:column; gap:10px">` + events.map((ev) => {
+        const b = eventBadge(ev.event_type);
+        const isReversed = Boolean(ev.is_reversed);
+        return `
+          <div class="card" style="${isReversed ? 'opacity:0.75; background:#F8FAFC;' : ''}">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px">
+              <div style="display:flex; align-items:center; gap:8px">
+                <span class="badge ${b.cls}">${b.label}</span>
+                ${isReversed ? `<span class="badge badge-danger">REVERSED</span>` : ''}
+                ${ev.checkout_id ? `<span class="mono text-mute">${esc(ev.checkout_id)}</span>` : ''}
+              </div>
+              <span class="item-sub">${esc(ev.event_timestamp)}</span>
+            </div>
+            <div style="display:flex; justify-content:space-between; gap:16px; align-items:flex-start">
+              <div style="flex:1">
+                <div class="item-title">${esc(ev.brand_name || ev.generic_name || `Med #${ev.medication_id}`)}</div>
+                <div class="item-sub">
+                  ${esc(ev.strength || '')} · Lot: ${esc(ev.lot_number || 'N/A')} ·
+                  Team: <strong>${esc(ev.person_or_team || 'N/A')}</strong> ·
+                  Loc: ${esc(ev.destination_location || ev.source_location || 'N/A')}
+                </div>
+                ${ev.reason ? `<div class="item-sub" style="font-style:italic">Reason: ${esc(ev.reason)}</div>` : ''}
+                ${ev.notes ? `<div class="item-sub">Notes: ${esc(ev.notes)}</div>` : ''}
+                <div class="item-sub mono" style="margin-top:4px">
+                  By: ${esc(ev.recorded_by)} · Event: ${esc(ev.event_id)} · OpID: ${esc(ev.operation_id)}
+                </div>
+              </div>
+              <div class="qty-box">
+                <div class="qty-num" style="color:${b.color}">${ev.quantity}</div>
+                <div class="qty-unit">${esc(ev.stock_unit)}</div>
+              </div>
+            </div>
+            ${ev.event_type !== 'correction_reversal' && !isReversed ? `
+              <div style="margin-top:10px; padding-top:8px; border-top:1px solid var(--line)">
+                <button class="btn btn-ghost btn-sm text-danger" data-reverse-id="${esc(ev.event_id)}">Audit Correction / Reversal ↺</button>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('') + `</div>`;
+
+      listEl.querySelectorAll('[data-reverse-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const ev = events.find((x) => x.event_id === btn.dataset.reverseId);
+          if (ev) openReversalModal(ev);
+        });
+      });
+    }
+
+    main.querySelectorAll('[data-hist-type]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.histTypeFilter = btn.dataset.histType;
+        renderHistory(main);
+      });
+    });
+    searchEl.addEventListener('input', () => {
+      state.histSearch = searchEl.value;
+      loadEvents();
+    });
+    main.querySelector('#hist-export-btn').addEventListener('click', () => {
+      runCsvExport('history', { eventType: state.histTypeFilter || undefined });
+    });
+
+    await loadEvents();
+  }
+
+  // =========================================================================
+  // 7. SCAN / ADD MEDICATION SCREEN (USB SCANNER + WEBCAM + OPENFDA + MANUAL)
+  // =========================================================================
+  async function renderScan(main) {
+    if (state.scanMode === 'form' && state.scanDrug) {
+      renderScanSaveForm(main);
+      return;
+    }
+
+    main.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Scan or Add Medication</h1>
+          <p class="page-subtitle">Use a USB barcode scanner, webcam, manual NDC lookup (openFDA), or offline manual entry</p>
+        </div>
+        <button class="btn btn-primary" id="scan-add-manual-btn">+ Add Manually (Offline)</button>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="section-title" style="margin-top:0">USB Barcode Scanner / Manual NDC Lookup</div>
+          <p class="item-sub" style="margin-bottom:12px">
+            Focus the field below and scan with a USB/Bluetooth barcode scanner, or enter a 10–12 digit NDC/UPC barcode and press Enter to query openFDA.
+          </p>
+          <div class="toolbar">
+            <input type="text" class="input" style="flex:1; font-size:15px; font-weight:600" id="scan-barcode-input" placeholder="Scan barcode or type NDC (e.g. 0002-3227)" autocomplete="off" />
+            <button class="btn btn-primary" id="scan-lookup-btn">Look Up FDA</button>
+          </div>
+          <div id="scan-lookup-status"></div>
+
+          <div style="margin-top:16px; padding-top:14px; border-top:1px solid var(--line)">
+            <div class="item-sub">
+              <strong>Supported formats:</strong> UPC-A (leading "3" + 10-digit NDC), EAN-13, 10-digit &amp; 11-digit NDCs (4-4-2, 5-3-2, 5-4-1).
+              If a package carries no scannable NDC or you are offline, click <strong>Add Manually</strong>.
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title" style="margin-top:0">
+            <span>Live Webcam Barcode Scanner</span>
+            <div class="btn-row">
+              <button class="btn btn-outline btn-sm" id="webcam-toggle-btn">${state.webcamActive ? 'Stop Camera' : 'Start Camera'}</button>
+            </div>
+          </div>
+          <div class="field" id="webcam-device-row" style="display:none">
+            <select class="select" id="webcam-device-select"></select>
+          </div>
+          <div class="webcam-box" id="webcam-box">
+            <div class="webcam-placeholder" id="webcam-placeholder">
+              Click <strong>Start Camera</strong> to scan UPC, EAN, Code 128, Code 39, DataMatrix, or QR barcodes via your Windows webcam.
+            </div>
+            <video id="webcam-video" class="hidden" muted playsinline></video>
+            <div id="webcam-reticle" class="webcam-reticle hidden"></div>
+          </div>
+          <div class="item-sub" id="webcam-status" style="margin-top:8px"></div>
+        </div>
+      </div>
+    `;
+
+    const inputEl = main.querySelector('#scan-barcode-input');
+    const statusEl = main.querySelector('#scan-lookup-status');
+    const lookupBtn = main.querySelector('#scan-lookup-btn');
+
+    inputEl.focus();
+
+    async function doLookup(rawCode) {
+      const code = String(rawCode || '').trim();
+      if (!code) {
+        showToast('Enter or scan a barcode or NDC first.', 'warn');
+        return;
+      }
+      lookupBtn.disabled = true;
+      statusEl.innerHTML = `<div class="banner">Looking up <span class="mono"><strong>${esc(code)}</strong></span> against openFDA NDC directory…</div>`;
+      try {
+        const res = await api.meds.lookupBarcode(code);
+        stopWebcam();
+        if (res.found && res.drug) {
+          state.scanDrug = { ...res.drug, manual: false };
+          state.scanForm = {
+            quantity: '1',
+            stock_unit: (res.existing && res.existing.stock_unit) || res.inferredUnit || 'tablets',
+            lot_number: (res.existing && res.existing.lot_number) || '',
+            expiry_date: '',
+            location: (res.existing && res.existing.location) || '',
+            notes: '',
+          };
+          state.scanMode = 'form';
+          renderScan(main);
+        } else {
+          statusEl.innerHTML = `
+            <div class="banner banner-warn">
+              No FDA NDC match found for <span class="mono"><strong>${esc(code)}</strong></span>.
+              <div style="margin-top:10px">
+                <button class="btn btn-primary btn-sm" id="scan-fallback-manual">Add "${esc(code)}" Manually</button>
+              </div>
+            </div>
+          `;
+          statusEl.querySelector('#scan-fallback-manual').addEventListener('click', () => {
+            openManualDrugForm(main, code);
+          });
+        }
+      } catch (err) {
+        statusEl.innerHTML = `
+          <div class="banner banner-danger">
+            FDA Lookup error: ${esc(err.message)} (offline or API unavailable).
+            <div style="margin-top:10px">
+              <button class="btn btn-primary btn-sm" id="scan-offline-manual">Add "${esc(code)}" Manually Offline</button>
+            </div>
+          </div>
+        `;
+        statusEl.querySelector('#scan-offline-manual').addEventListener('click', () => {
+          openManualDrugForm(main, code);
+        });
+      } finally {
+        lookupBtn.disabled = false;
+      }
+    }
+
+    lookupBtn.addEventListener('click', () => doLookup(inputEl.value));
+    inputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        doLookup(inputEl.value);
+      }
+    });
+
+    main.querySelector('#scan-add-manual-btn').addEventListener('click', () => {
+      stopWebcam();
+      openManualDrugForm(main, inputEl.value.trim());
+    });
+
+    // Webcam scanner wiring
+    const toggleBtn = main.querySelector('#webcam-toggle-btn');
+    const videoEl = main.querySelector('#webcam-video');
+    const placeholderEl = main.querySelector('#webcam-placeholder');
+    const reticleEl = main.querySelector('#webcam-reticle');
+    const camStatusEl = main.querySelector('#webcam-status');
+    const deviceRow = main.querySelector('#webcam-device-row');
+    const deviceSelect = main.querySelector('#webcam-device-select');
+
+    async function startWebcam() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        camStatusEl.textContent = 'Webcam API is unavailable on this device. Use a USB barcode scanner or manual NDC entry.';
+        return;
+      }
+      if (!window.ZXingBrowser || !window.ZXingBrowser.BrowserMultiFormatReader) {
+        camStatusEl.textContent = 'Barcode decoder bundle unavailable. Use USB barcode scanner or manual entry.';
+        return;
+      }
+      camStatusEl.textContent = 'Starting camera...';
+      try {
+        const reader = new window.ZXingBrowser.BrowserMultiFormatReader();
+        const devices = await window.ZXingBrowser.BrowserCodeReader.listVideoInputDevices();
+        if (!devices || !devices.length) {
+          camStatusEl.textContent = 'No webcam detected on this Windows PC. Use a USB barcode scanner or manual NDC entry.';
+          return;
+        }
+        if (devices.length > 1) {
+          deviceRow.style.display = 'block';
+          deviceSelect.innerHTML = devices.map((d, i) =>
+            `<option value="${esc(d.deviceId)}" ${d.deviceId === state.webcamDeviceId ? 'selected' : ''}>${esc(d.label || `Camera ${i + 1}`)}</option>`
+          ).join('');
+        }
+        const chosenId = state.webcamDeviceId || devices[0].deviceId;
+        state.webcamDeviceId = chosenId;
+        state.webcamActive = true;
+        toggleBtn.textContent = 'Stop Camera';
+        placeholderEl.classList.add('hidden');
+        videoEl.classList.remove('hidden');
+        reticleEl.classList.remove('hidden');
+        camStatusEl.textContent = 'Camera active — hold medication barcode inside the blue frame.';
+
+        let scanLocked = false;
+        const controls = await reader.decodeFromVideoDevice(chosenId, videoEl, (result) => {
+          if (result && !scanLocked) {
+            scanLocked = true;
+            const decodedText = result.getText();
+            inputEl.value = decodedText;
+            showToast(`Scanned barcode: ${decodedText}`, 'ok');
+            stopWebcam();
+            doLookup(decodedText);
+          }
+        });
+        state.webcamControls = controls;
+        state.webcamStream = videoEl.srcObject || null;
+      } catch (err) {
+        stopWebcam();
+        placeholderEl.classList.remove('hidden');
+        videoEl.classList.add('hidden');
+        reticleEl.classList.add('hidden');
+        toggleBtn.textContent = 'Start Camera';
+        camStatusEl.textContent = `Camera unavailable: ${err.message || err}`;
+      }
+    }
+
+    toggleBtn.addEventListener('click', () => {
+      if (state.webcamActive) {
+        stopWebcam();
+        placeholderEl.classList.remove('hidden');
+        videoEl.classList.add('hidden');
+        reticleEl.classList.add('hidden');
+        toggleBtn.textContent = 'Start Camera';
+        camStatusEl.textContent = 'Camera stopped.';
+      } else {
+        startWebcam();
+      }
+    });
+
+    deviceSelect.addEventListener('change', () => {
+      state.webcamDeviceId = deviceSelect.value;
+      if (state.webcamActive) {
+        stopWebcam();
+        startWebcam();
+      }
+    });
+  }
+
+  function openManualDrugForm(main, prefillCode = '') {
+    state.scanDrug = {
+      ndc: prefillCode,
+      barcode: prefillCode,
+      brand_name: '',
+      generic_name: '',
+      strength: '',
+      dosage_form: '',
+      route: '',
+      labeler: '',
+      package_description: '',
+      manual: true,
+    };
+    state.scanForm = {
+      quantity: '1',
+      stock_unit: 'tablets',
+      lot_number: '',
+      expiry_date: '',
+      location: '',
+      notes: '',
+    };
+    state.scanMode = 'form';
+    renderScan(main);
+  }
+
+  function renderScanSaveForm(main) {
+    const d = state.scanDrug;
+    const f = state.scanForm;
+    main.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">${d.manual ? 'Add Medication Manually' : 'Confirm FDA Medication Record'}</h1>
+          <p class="page-subtitle">Verify drug details and enter physical lot, quantity, and storage location</p>
+        </div>
+        <button class="btn btn-ghost" id="scan-form-cancel">← Back to Scanner</button>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="section-title" style="margin-top:0">Medication Identification</div>
+          ${d.manual ? `
+            <div class="field-row">
+              <div class="field">
+                <label class="label" for="drug-brand">Brand Name *</label>
+                <input type="text" class="input" id="drug-brand" value="${esc(d.brand_name)}" placeholder="e.g. Amoxicillin" />
+              </div>
+              <div class="field">
+                <label class="label" for="drug-generic">Generic Name</label>
+                <input type="text" class="input" id="drug-generic" value="${esc(d.generic_name)}" placeholder="e.g. Amoxicillin Trihydrate" />
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label class="label" for="drug-ndc">NDC *</label>
+                <input type="text" class="input mono" id="drug-ndc" value="${esc(d.ndc)}" placeholder="e.g. 0002-3227-30" />
+              </div>
+              <div class="field">
+                <label class="label" for="drug-barcode">Barcode</label>
+                <input type="text" class="input mono" id="drug-barcode" value="${esc(d.barcode)}" placeholder="Optional UPC/EAN/GS1" />
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label class="label" for="drug-strength">Strength</label>
+                <input type="text" class="input" id="drug-strength" value="${esc(d.strength)}" placeholder="e.g. 500 mg" />
+              </div>
+              <div class="field">
+                <label class="label" for="drug-form">Dosage Form</label>
+                <input type="text" class="input" id="drug-form" value="${esc(d.dosage_form)}" placeholder="e.g. TABLET, VIAL, CAPSULE" />
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label class="label" for="drug-route">Route</label>
+                <input type="text" class="input" id="drug-route" value="${esc(d.route)}" placeholder="e.g. ORAL, IV" />
+              </div>
+              <div class="field">
+                <label class="label" for="drug-labeler">Manufacturer / Labeler</label>
+                <input type="text" class="input" id="drug-labeler" value="${esc(d.labeler)}" />
+              </div>
+            </div>
+          ` : `
+            <div class="banner banner-ok">Matched via openFDA NDC Directory</div>
+            <div class="item-title" style="font-size:20px; margin-bottom:6px">${esc(d.brand_name || d.generic_name)}</div>
+            <div class="item-sub"><strong>Generic:</strong> ${esc(d.generic_name || '—')}</div>
+            <div class="item-sub"><strong>Strength:</strong> ${esc(d.strength || '—')}</div>
+            <div class="item-sub"><strong>Dosage Form:</strong> ${esc(d.dosage_form || '—')} ${d.route ? `· ${esc(d.route)}` : ''}</div>
+            <div class="item-sub"><strong>Labeler:</strong> ${esc(d.labeler || '—')}</div>
+            ${d.package_description ? `<div class="item-sub"><strong>Package:</strong> ${esc(d.package_description)}</div>` : ''}
+            <div class="item-sub mono" style="margin-top:8px">NDC: ${esc(d.ndc)} · Barcode: ${esc(d.barcode || '—')}</div>
+          `}
+        </div>
+
+        <div class="card">
+          <div class="section-title" style="margin-top:0">Stock &amp; Lot Details</div>
+          <div class="field-row">
+            <div class="field">
+              <label class="label" for="form-qty">Initial Available Quantity *</label>
+              <input type="number" min="0" step="1" class="input input-lg" id="form-qty" value="${esc(f.quantity)}" />
+            </div>
+            <div class="field">
+              <label class="label" for="form-unit">Stock Unit *</label>
+              <input type="text" class="input" id="form-unit" value="${esc(f.stock_unit)}" placeholder="tablets, vials, mL, bottles..." />
+            </div>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label class="label" for="form-lot">Lot Number</label>
+              <input type="text" class="input" id="form-lot" value="${esc(f.lot_number)}" placeholder="e.g. LOT-2026-A1" />
+            </div>
+            <div class="field">
+              <label class="label" for="form-exp">Expiry Date (YYYY-MM-DD)</label>
+              <input type="date" class="input" id="form-exp" value="${esc(f.expiry_date)}" />
+            </div>
+          </div>
+          <div class="field">
+            <label class="label" for="form-loc">Storage Location</label>
+            <input type="text" class="input" id="form-loc" value="${esc(f.location)}" placeholder="e.g. Cabinet A / Shelf 2" />
+          </div>
+          <div class="field">
+            <label class="label" for="form-notes">Notes</label>
+            <textarea class="textarea" id="form-notes" placeholder="Storage handling or receiving notes...">${esc(f.notes)}</textarea>
+          </div>
+          <div class="btn-row" style="margin-top:16px">
+            <button class="btn btn-primary" style="flex:1" id="scan-save-btn">Save to Inventory</button>
+            <button class="btn btn-outline" id="scan-reset-btn">Cancel</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const cancelFn = () => {
+      state.scanMode = 'lookup';
+      state.scanDrug = null;
+      state.scanForm = null;
+      renderScan(main);
+    };
+
+    main.querySelector('#scan-form-cancel').addEventListener('click', cancelFn);
+    main.querySelector('#scan-reset-btn').addEventListener('click', cancelFn);
+
+    main.querySelector('#scan-save-btn').addEventListener('click', async () => {
+      const payload = {
+        ...d,
+        quantity: parseInt(main.querySelector('#form-qty').value, 10),
+        stock_unit: main.querySelector('#form-unit').value.trim() || 'tablets',
+        lot_number: main.querySelector('#form-lot').value.trim(),
+        expiry_date: main.querySelector('#form-exp').value.trim(),
+        location: main.querySelector('#form-loc').value.trim(),
+        notes: main.querySelector('#form-notes').value.trim(),
+      };
+      if (d.manual) {
+        payload.brand_name = main.querySelector('#drug-brand').value.trim();
+        payload.generic_name = main.querySelector('#drug-generic').value.trim();
+        payload.ndc = main.querySelector('#drug-ndc').value.trim();
+        payload.barcode = main.querySelector('#drug-barcode').value.trim();
+        payload.strength = main.querySelector('#drug-strength').value.trim();
+        payload.dosage_form = main.querySelector('#drug-form').value.trim();
+        payload.route = main.querySelector('#drug-route').value.trim();
+        payload.labeler = main.querySelector('#drug-labeler').value.trim();
+      }
+
+      if (Number.isNaN(payload.quantity) || payload.quantity < 0) {
+        return showToast('Please enter a non-negative whole integer quantity.', 'warn');
+      }
+
+      try {
+        await api.meds.add(payload);
+        showToast(`${payload.brand_name || payload.generic_name || payload.ndc} added to inventory.`, 'ok');
+        state.scanMode = 'lookup';
+        state.scanDrug = null;
+        state.scanForm = null;
+        state.invSubTab = 'onhand';
+        await navigate('inv');
+      } catch (err) {
+        showToast(`Could not save medication: ${err.message}`, 'error');
+      }
+    });
+  }
+
+  // ---------------- Boot ----------------
+  async function init() {
+    document.querySelectorAll('.nav-item').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.dataset.tab === 'return') {
+          state.preselectedCheckoutId = null;
+        }
+        navigate(btn.dataset.tab);
+      });
+    });
+
+    document.getElementById('btn-global-refresh').addEventListener('click', async () => {
+      await renderActiveScreen();
+      await refreshBadges();
+      showToast('Inventory balances refreshed.', 'info');
+    });
+
+    document.getElementById('btn-backup-db').addEventListener('click', runBackupDb);
+    document.getElementById('btn-db-location').addEventListener('click', () => api.app.openDataFolder());
+
+    // Wire native Windows menu shortcuts
+    api.onMenuNavigate((tab) => navigate(tab));
+    api.onMenuExport((type) => runCsvExport(type));
+    api.onMenuBackup(() => runBackupDb());
+
+    try {
+      state.appInfo = await api.app.info();
+      const dbPath = state.appInfo.dbFilePath || 'Local SQLite';
+      const shortName = dbPath.split(/[\\/]/).slice(-2).join('\\');
+      document.getElementById('db-path-label').textContent = shortName || 'medinventory.db';
+      document.getElementById('btn-db-location').title = `SQLite DB: ${dbPath}\nClick to open folder`;
+    } catch {}
+
+    await navigate('dash');
+  }
+
+  init();
+})();

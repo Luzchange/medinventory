@@ -1,0 +1,66 @@
+{
+  "name": "medinventory-desktop",
+  "productName": "MedInventory",
+  "version": "1.0.0",
+  "author": "MedInventory Clinical Team",
+  "description": "MedInventory — Clinical Drug Inventory & Chain of Custody for Windows",
+  "main": "main.cjs",
+  "scripts": {
+    "sync": "node scripts/sync-core.mjs",
+    "icon": "node scripts/generate-icon.mjs",
+    "prestart": "npm run sync && npm run icon",
+    "start": "electron .",
+    "pretest": "npm run sync",
+    "test": "node tests/test_desktop_backend.mjs",
+    "prebuild:win": "npm run sync && npm run icon",
+    "build:win": "electron-builder --win --x64",
+    "build:dir": "electron-builder --win dir --x64"
+  },
+  "dependencies": {
+    "@zxing/browser": "^0.1.5",
+    "@zxing/library": "^0.21.3",
+    "sql.js": "^1.12.0"
+  },
+  "devDependencies": {
+    "electron": "33.4.11",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.medinventory.desktop",
+    "productName": "MedInventory",
+    "copyright": "Copyright © 2026 MedInventory",
+    "electronDist": "node_modules/electron/dist",
+    "afterPack": "scripts/after-pack.cjs",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "backend/**/*",
+      "core/**/*",
+      "renderer/**/*",
+      "assets/icon.png",
+      "assets/icon.ico",
+      "package.json",
+      "!tests/**",
+      "!scripts/**"
+    ],
+    "asar": true,
+    "win": {
+      "icon": "assets/icon.ico",
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "${productName}-${version}-Windows-Portable.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-Windows-Portable.${ext}"
+    }
+  }
+}

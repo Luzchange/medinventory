@@ -1,0 +1,533 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import { spawn } from 'node:child_process';
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+    srv.on('error', reject);
+  });
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function waitForCdpTarget(port, timeoutMs = 25000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastErr = null;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/json`);
+      if (res.ok) {
+        const targets = await res.json();
+        const page = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+        if (page) return page;
+      }
+    } catch (e) {
+      lastErr = e;
+    }
+    await sleep(250);
+  }
+  throw new Error(`Timed out waiting for CDP target on port ${port}: ${lastErr || 'no page target'}`);
+}
+
+class CdpClient {
+  constructor(wsUrl) {
+    this.wsUrl = wsUrl;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.exceptions = [];
+    this.consoleErrors = [];
+  }
+
+  async connect() {
+    this.ws = new WebSocket(this.wsUrl);
+    await new Promise((resolve, reject) => {
+      this.ws.addEventListener('open', resolve, { once: true });
+      this.ws.addEventListener('error', reject, { once: true });
+    });
+
+    this.ws.addEventListener('message', (event) => {
+      const msg = JSON.parse(String(event.data));
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolve, reject } = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+        else resolve(msg.result);
+      } else if (msg.method === 'Runtime.exceptionThrown') {
+        const det = msg.params.exceptionDetails;
+        this.exceptions.push(det.text || (det.exception && det.exception.description) || 'Unknown JS exception');
+      } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
+        this.consoleErrors.push(msg.params.args.map((a) => a.value || a.description || '').join(' '));
+      }
+    });
+
+    await this.send('Runtime.enable');
+    await this.send('Page.enable');
+  }
+
+  send(method, params = {}) {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  async eval(expression) {
+    const res = await this.send('Runtime.evaluate', {
+      expression: `(async () => { ${expression} })()`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (res.exceptionDetails) {
+      const desc =
+        (res.exceptionDetails.exception && res.exceptionDetails.exception.description) ||
+        res.exceptionDetails.text;
+      throw new Error(`Renderer eval failed: ${desc}`);
+    }
+    return res.result ? res.result.value : undefined;
+  }
+
+  async waitFor(selector, timeoutMs = 8000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const found = await this.eval(`return Boolean(document.querySelector(${JSON.stringify(selector)}));`);
+      if (found) return;
+      await sleep(100);
+    }
+    throw new Error(`Timed out waiting for selector: ${selector}`);
+  }
+
+  async click(selector) {
+    await this.waitFor(selector);
+    await this.eval(`
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) throw new Error('Element not found: ' + ${JSON.stringify(selector)});
+      el.click();
+    `);
+    await sleep(180);
+  }
+
+  async fill(selector, value) {
+    await this.waitFor(selector);
+    await this.eval(`
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) throw new Error('Input not found: ' + ${JSON.stringify(selector)});
+      el.focus();
+      el.value = ${JSON.stringify(String(value))};
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    `);
+    await sleep(100);
+  }
+
+  async text(selector) {
+    await this.waitFor(selector);
+    return this.eval(`return document.querySelector(${JSON.stringify(selector)}).textContent.trim();`);
+  }
+
+  async screenshot(outPath) {
+    const res = await this.send('Page.captureScreenshot', { format: 'png' });
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, Buffer.from(res.data, 'base64'));
+  }
+
+  close() {
+    try { this.ws.close(); } catch {}
+  }
+}
+
+async function launchExe(exePath, dbPath, extraArgs = []) {
+  const port = await getFreePort();
+  const child = spawn(
+    exePath,
+    [`--db-path=${dbPath}`, `--remote-debugging-port=${port}`, ...extraArgs],
+    { stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+
+  let stderr = '';
+  child.stderr.on('data', (d) => { stderr += d.toString(); });
+
+  const target = await waitForCdpTarget(port);
+  const cdp = new CdpClient(target.webSocketDebuggerUrl);
+  await cdp.connect();
+
+  // Wait for renderer boot (metric-available rendered)
+  await cdp.waitFor('#metric-available', 15000);
+  return { child, cdp, getStderr: () => stderr };
+}
+
+async function stopExe(child, cdp) {
+  if (cdp) {
+    try { await cdp.eval('window.close();'); } catch {}
+    cdp.close();
+  }
+  const exited = await new Promise((resolve) => {
+    let done = false;
+    child.once('exit', () => { done = true; resolve(true); });
+    setTimeout(() => { if (!done) resolve(false); }, 4000);
+  });
+  if (!exited) {
+    try { child.kill(); } catch {}
+    await sleep(500);
+  }
+}
+
+async function main() {
+  const exePath = process.argv[2] || path.resolve('medinventory/desktop/dist/win-unpacked/MedInventory.exe');
+  const screenshotDir = process.argv[3] || '';
+  const checkLiveFda = process.argv.includes('--live-fda');
+
+  assert.ok(fs.existsSync(exePath), `Built executable not found at: ${exePath}`);
+  console.log(`=== FULL END-TO-END WINDOWS EXE VERIFICATION ===`);
+  console.log(`Target EXE: ${exePath}`);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'medinv-exe-e2e-'));
+  const dbPath = path.join(tmpDir, 'e2e-medinventory.db');
+  let session = null;
+
+  try {
+    session = await launchExe(exePath, dbPath);
+    const { cdp } = session;
+
+    // 1. Verify initial Hub state & offline ZXing availability
+    assert.equal(await cdp.text('#metric-available'), '0', 'Initial available must be 0');
+    assert.equal(await cdp.text('#metric-outstanding'), '0', 'Initial outstanding must be 0');
+    const hasZxing = await cdp.eval('return Boolean(window.ZXingBrowser && window.ZXingBrowser.BrowserMultiFormatReader);');
+    assert.equal(hasZxing, true, 'Offline ZXing webcam barcode scanner library must be bundled inside exe');
+    console.log('[PASS] EXE launched cleanly, Hub rendered, offline ZXing barcode decoder verified.');
+
+    // 2. Scan / Add Screen: add 3 medications manually
+    await cdp.click('#nav-scan');
+    await cdp.waitFor('#scan-add-manual-btn');
+    if (screenshotDir) await cdp.screenshot(path.join(screenshotDir, 'exe-05-scan.png'));
+
+    // Live FDA check (optional flag when running with internet access)
+    if (checkLiveFda) {
+      const fdaRes = await cdp.eval(`return await window.medInventory.meds.lookupBarcode('0002-3227');`);
+      assert.equal(fdaRes.found, true, 'Live openFDA lookup for NDC 0002-3227 should return a drug match');
+      console.log(`[PASS] Live openFDA API lookup inside EXE succeeded: ${fdaRes.drug.brand_name || fdaRes.drug.generic_name} (${fdaRes.drug.ndc})`);
+    }
+
+    // Add Drug A: Amoxicillin (100 tablets)
+    await cdp.click('#scan-add-manual-btn');
+    await cdp.fill('#drug-brand', 'Amoxicillin');
+    await cdp.fill('#drug-generic', 'Amoxicillin Trihydrate');
+    await cdp.fill('#drug-ndc', '0002-3227-30');
+    await cdp.fill('#drug-barcode', '300023227301');
+    await cdp.fill('#drug-strength', '500 mg');
+    await cdp.fill('#drug-form', 'TABLET');
+    await cdp.fill('#form-qty', '100');
+    await cdp.fill('#form-unit', 'tablets');
+    await cdp.fill('#form-lot', 'LOT-E2E-01');
+    await cdp.fill('#form-exp', '2029-12-31');
+    await cdp.fill('#form-loc', 'Cabinet A');
+    await cdp.fill('#form-notes', '=SUM(A1:A5) safety check');
+    await cdp.click('#scan-save-btn');
+    await cdp.waitFor('#inv-list');
+
+    // Add Drug B: Expired Epinephrine (10 vials)
+    await cdp.click('#nav-scan');
+    await cdp.click('#scan-add-manual-btn');
+    await cdp.fill('#drug-brand', 'Expired Epinephrine');
+    await cdp.fill('#drug-generic', 'Epinephrine');
+    await cdp.fill('#drug-ndc', '0009-0099-01');
+    await cdp.fill('#drug-strength', '1 mg/mL');
+    await cdp.fill('#drug-form', 'INJECTION VIAL');
+    await cdp.fill('#form-qty', '10');
+    await cdp.fill('#form-unit', 'vials');
+    await cdp.fill('#form-lot', 'LOT-EXP-99');
+    await cdp.fill('#form-exp', '2020-01-01');
+    await cdp.fill('#form-loc', 'Crash Cart 1');
+    await cdp.click('#scan-save-btn');
+    await cdp.waitFor('#inv-list');
+
+    // Add Drug C: Temp Disposable Item (5 bottles) -> edit to 8 -> delete cleanly
+    await cdp.click('#nav-scan');
+    await cdp.click('#scan-add-manual-btn');
+    await cdp.fill('#drug-brand', 'Temp Disposable Item');
+    await cdp.fill('#drug-ndc', '9999-0001-01');
+    await cdp.fill('#form-qty', '5');
+    await cdp.fill('#form-unit', 'bottles');
+    await cdp.click('#scan-save-btn');
+    await cdp.waitFor('#inv-list');
+
+    const invText = await cdp.text('#inv-list');
+    assert.ok(invText.includes('Amoxicillin'), 'Amoxicillin listed in stock');
+    assert.ok(invText.includes('Expired 2020-01-01'), 'Expired badge shown');
+    assert.ok(invText.includes('Temp Disposable Item'), 'Temp item listed');
+
+    // Search filter preserves input focus
+    await cdp.fill('#inv-search', 'Temp');
+    await sleep(200);
+    const activeId = await cdp.eval('return document.activeElement && document.activeElement.id;');
+    assert.equal(activeId, 'inv-search', 'Search input must preserve focus while filtering');
+
+    // Edit Temp item qty 5 -> 8
+    await cdp.click('[data-edit-med]');
+    await cdp.waitFor('#edit-qty');
+    await cdp.fill('#edit-qty', '8');
+    await cdp.click('#modal-save-med');
+    await sleep(250);
+    assert.ok((await cdp.text('#inv-list')).includes('8'), 'Updated quantity 8 shown');
+
+    // Delete Temp item (no audit history -> succeeds)
+    await cdp.click('[data-edit-med]');
+    await cdp.waitFor('#modal-delete-med');
+    await cdp.click('#modal-delete-med');
+    await sleep(250);
+    await cdp.fill('#inv-search', '');
+    await sleep(200);
+    assert.ok(!(await cdp.text('#inv-list')).includes('Temp Disposable Item'), 'Temp item deleted');
+    console.log('[PASS] Manual entry, expiry badges, live search focus, edit, and clean deletion verified.');
+
+    // 3. Check-Out Screen: Overdraw rejection + 3 checkouts
+    await cdp.click('#nav-checkout');
+    await cdp.waitFor('#co-med-list');
+
+    // Select Amoxicillin
+    await cdp.eval(`
+      const card = [...document.querySelectorAll('#co-med-list .select-card')].find(c => c.textContent.includes('Amoxicillin'));
+      if (!card) throw new Error('Amoxicillin card not found');
+      card.click();
+    `);
+    await sleep(150);
+
+    // Overdraw test: 250 > 100
+    await cdp.fill('#co-qty', '250');
+    await cdp.fill('#co-person', 'ICU Night Team');
+    await cdp.click('#co-submit-btn');
+    await sleep(200);
+    const modalHiddenAfterOverdraw = await cdp.eval(`return document.getElementById('modal-backdrop').classList.contains('hidden');`);
+    assert.equal(modalHiddenAfterOverdraw, true, 'Overdraw must NOT open confirmation modal');
+    if (screenshotDir) await cdp.screenshot(path.join(screenshotDir, 'exe-03-checkout.png'));
+
+    // Valid checkout #1: 20 tablets of Amoxicillin (overdue expected date)
+    await cdp.fill('#co-qty', '20');
+    await cdp.fill('#co-person', 'ICU Night Team');
+    await cdp.fill('#co-dest', 'Bed 4 Trauma');
+    await cdp.fill('#co-exp-date', '2025-12-01');
+    await cdp.fill('#co-operator', 'Nurse Taylor');
+    await cdp.click('#co-submit-btn');
+    await cdp.click('#modal-confirm-checkout');
+    await cdp.waitFor('#out-list');
+    assert.ok((await cdp.text('#out-list')).includes('OVERDUE'), 'Overdue badge shown for past expected return date');
+
+    // Valid checkout #2: 4 vials of Expired Epinephrine
+    await cdp.click('#nav-checkout');
+    await cdp.waitFor('#co-med-list');
+    await cdp.eval(`
+      const card = [...document.querySelectorAll('#co-med-list .select-card')].find(c => c.textContent.includes('Expired Epinephrine'));
+      card.click();
+    `);
+    await sleep(150);
+    await cdp.fill('#co-qty', '4');
+    await cdp.fill('#co-person', 'ER Pod 2');
+    await cdp.click('#co-submit-btn');
+    await cdp.click('#modal-confirm-checkout');
+    await cdp.waitFor('#out-list');
+
+    // Valid checkout #3: 5 tablets of Amoxicillin (will be reversed later!)
+    await cdp.click('#nav-checkout');
+    await cdp.waitFor('#co-med-list');
+    await cdp.eval(`
+      const card = [...document.querySelectorAll('#co-med-list .select-card')].find(c => c.textContent.includes('Amoxicillin'));
+      card.click();
+    `);
+    await sleep(150);
+    await cdp.fill('#co-qty', '5');
+    await cdp.fill('#co-person', 'Test Reversal Team');
+    await cdp.click('#co-submit-btn');
+    await cdp.click('#modal-confirm-checkout');
+    await cdp.waitFor('#out-list');
+
+    assert.equal(await cdp.text('#badge-outstanding'), '3', 'Outstanding badge should show 3');
+    console.log('[PASS] Check-Out flow, overdraw prevention, overdue detection, and sidebar badge verified.');
+
+    // 4. Reconcile ICU Night Team via Outstanding -> Return screen
+    await cdp.eval(`
+      const cards = [...document.querySelectorAll('#out-list .card')];
+      const icuCard = cards.find(c => c.textContent.includes('ICU Night Team'));
+      icuCard.querySelector('[data-reconcile-id]').click();
+    `);
+    await cdp.waitFor('#ret-qty');
+
+    // Return 8 usable
+    await cdp.fill('#ret-qty', '8');
+    await cdp.click('#disp-usable');
+    await cdp.click('#cond-intact');
+    await cdp.fill('#ret-reason', 'Unused intact blister');
+    await cdp.click('#ret-submit-btn');
+    await cdp.click('#modal-confirm-return');
+    await cdp.waitFor('#out-list');
+
+    // Account 10 as consumed
+    await cdp.eval(`
+      const icuCard = [...document.querySelectorAll('#out-list .card')].find(c => c.textContent.includes('ICU Night Team'));
+      icuCard.querySelector('[data-reconcile-id]').click();
+    `);
+    await cdp.waitFor('#tab-mode-account');
+    await cdp.click('#tab-mode-account');
+    await cdp.waitFor('#ret-qty');
+    await cdp.fill('#ret-qty', '10');
+    await cdp.click('#rectype-consumption');
+    await cdp.fill('#rec-reason', 'Administered per order');
+    await cdp.click('#rec-submit-btn');
+    await cdp.click('#modal-confirm-reconcile');
+    await cdp.waitFor('#out-list');
+
+    // Return remaining 2 as usable + damaged -> MUST AUTO-QUARANTINE!
+    await cdp.eval(`
+      const icuCard = [...document.querySelectorAll('#out-list .card')].find(c => c.textContent.includes('ICU Night Team'));
+      icuCard.querySelector('[data-reconcile-id]').click();
+    `);
+    await cdp.waitFor('#ret-qty');
+    await cdp.fill('#ret-qty', '2');
+    await cdp.click('#disp-usable');
+    await cdp.click('#cond-damaged');
+    await cdp.fill('#ret-reason', 'Crushed blister');
+    await cdp.click('#ret-submit-btn');
+    await cdp.click('#modal-confirm-return');
+    await cdp.waitFor('#out-list');
+    assert.ok(!(await cdp.text('#out-list')).includes('ICU Night Team'), 'ICU Night Team checkout should now be CLOSED');
+
+    // Return 4 Expired Epinephrine as usable + intact -> MUST AUTO-QUARANTINE (expired)!
+    await cdp.eval(`
+      const epCard = [...document.querySelectorAll('#out-list .card')].find(c => c.textContent.includes('Expired Epinephrine'));
+      epCard.querySelector('[data-reconcile-id]').click();
+    `);
+    await cdp.waitFor('#ret-qty');
+    await cdp.fill('#ret-qty', '4');
+    await cdp.click('#disp-usable');
+    await cdp.click('#cond-intact');
+    await cdp.click('#ret-submit-btn');
+    await cdp.click('#modal-confirm-return');
+    await cdp.waitFor('#out-list');
+    assert.ok(!(await cdp.text('#out-list')).includes('Expired Epinephrine'), 'Expired Epinephrine checkout closed');
+
+    // Log Unlinked Return of 3 Amoxicillin to Quarantine
+    await cdp.click('#nav-return');
+    await cdp.click('#tab-mode-unlinked');
+    await cdp.waitFor('#unl-qty');
+    await cdp.eval(`
+      const sel = document.getElementById('unl-med');
+      const opt = [...sel.options].find(o => o.textContent.includes('Amoxicillin'));
+      sel.value = opt.value;
+    `);
+    await cdp.fill('#unl-qty', '3');
+    await cdp.fill('#unl-reason', 'Recovered loose blister on floor cart');
+    await cdp.click('#unl-submit-btn');
+    await cdp.waitFor('#inv-list');
+    assert.ok((await cdp.text('#inv-list')).includes('Recovered loose blister'), 'Quarantined unlinked return displayed');
+    console.log('[PASS] Usable return, consumption reconciliation, damaged/expired auto-quarantine, and unlinked return verified.');
+
+    // 5. Audit-protected deletion test on Amoxicillin
+    await cdp.click('#inv-tab-onhand');
+    await cdp.waitFor('#inv-list');
+    if (screenshotDir) await cdp.screenshot(path.join(screenshotDir, 'exe-02-inventory.png'));
+
+    await cdp.eval(`
+      const row = [...document.querySelectorAll('#inv-list tr[data-edit-med]')].find(r => r.textContent.includes('Amoxicillin'));
+      row.click();
+    `);
+    await cdp.waitFor('#modal-delete-med');
+    await cdp.click('#modal-delete-med');
+    await sleep(250);
+    // Modal stays open because delete threw audit-protection error
+    const modalStillOpen = await cdp.eval(`return !document.getElementById('modal-backdrop').classList.contains('hidden');`);
+    assert.equal(modalStillOpen, true, 'Audit-protected deletion must be blocked');
+    await cdp.click('#modal-close-x');
+    console.log('[PASS] Audit-protected deletion blocked cleanly in UI.');
+
+    // 6. Audit Ledger & Reversal of Test Reversal Team checkout (5 tablets)
+    await cdp.click('#nav-history');
+    await cdp.waitFor('#hist-list');
+    await cdp.eval(`
+      const card = [...document.querySelectorAll('#hist-list .card')].find(c => c.textContent.includes('Test Reversal Team'));
+      if (!card) throw new Error('Test Reversal Team event not found');
+      card.querySelector('[data-reverse-id]').click();
+    `);
+    await cdp.waitFor('#rev-reason');
+    await cdp.fill('#rev-reason', 'Duplicate scan during shift change');
+    await cdp.click('#modal-commit-reversal');
+    await sleep(300);
+
+    const histText = await cdp.text('#hist-list');
+    assert.ok(histText.includes('REVERSAL') && histText.includes('REVERSED'), 'Linked reversal and REVERSED stamp shown');
+    if (screenshotDir) await cdp.screenshot(path.join(screenshotDir, 'exe-04-ledger.png'));
+    console.log('[PASS] Append-only audit ledger and linked reversal verified.');
+
+    // 7. Hub Dashboard Balance Conservation Check
+    await cdp.click('#nav-dash');
+    await cdp.waitFor('#metric-available');
+    await sleep(250);
+
+    assert.equal(await cdp.text('#metric-available'), '94', '88 Amoxicillin + 6 Epinephrine = 94 available');
+    assert.equal(await cdp.text('#metric-outstanding'), '0', 'All checkouts closed or reversed -> 0 outstanding');
+    assert.equal(await cdp.text('#metric-quarantined'), '9', '2 damaged + 4 expired + 3 unlinked = 9 quarantined');
+    assert.equal(await cdp.text('#metric-overdue'), '0', '0 overdue checkouts');
+    assert.equal(await cdp.text('#period-checked-out'), '24', '20 + 4 checked out (reversed 5 excluded)');
+    assert.equal(await cdp.text('#period-usable-returned'), '+8', '+8 usable returned');
+    assert.equal(await cdp.text('#period-quarantined-returned'), '6', '2 + 4 quarantined returns');
+    assert.equal(await cdp.text('#period-consumed'), '10', '10 confirmed consumed');
+
+    if (screenshotDir) await cdp.screenshot(path.join(screenshotDir, 'exe-01-dashboard.png'));
+    console.log('[PASS] Hub Dashboard live balances and period tallies conserved 100%.');
+
+    // 8. CSV Exports + Database Backup via real IPC to disk
+    const balCsvPath = path.join(tmpDir, 'balances.csv');
+    const histCsvPath = path.join(tmpDir, 'history.csv');
+    const backupDbPath = path.join(tmpDir, 'backup.db');
+
+    const balRes = await cdp.eval(`return await window.medInventory.csv.export('balances', { savePath: ${JSON.stringify(balCsvPath)} });`);
+    const histRes = await cdp.eval(`return await window.medInventory.csv.export('history', { savePath: ${JSON.stringify(histCsvPath)} });`);
+    const bkpRes = await cdp.eval(`return await window.medInventory.app.backupDb({ savePath: ${JSON.stringify(backupDbPath)} });`);
+
+    assert.equal(balRes.rowCount, 2, '2 medications in balances CSV');
+    assert.ok(histRes.rowCount >= 9, 'All ledger events in movement history CSV');
+    assert.ok(bkpRes.bytes > 4096, 'SQLite backup non-empty');
+
+    const balBytes = fs.readFileSync(balCsvPath, 'utf8');
+    assert.ok(balBytes.startsWith('\uFEFF'), 'CSV has UTF-8 BOM');
+    assert.ok(balBytes.includes('\r\n'), 'CSV uses CRLF line endings');
+    assert.ok(balBytes.includes("'=SUM(A1:A5) safety check"), 'Formula injection neutralized in exported CSV');
+    const dbMagic = fs.readFileSync(backupDbPath).subarray(0, 15).toString('ascii');
+    assert.equal(dbMagic, 'SQLite format 3', 'Backup file is a valid SQLite 3 database');
+    console.log('[PASS] Native IPC CSV exports (BOM, CRLF, formula-safe) and SQLite backup verified on disk.');
+
+    assert.equal(cdp.exceptions.length, 0, `Uncaught JS exceptions: ${cdp.exceptions.join('; ')}`);
+    assert.equal(cdp.consoleErrors.length, 0, `Console errors: ${cdp.consoleErrors.join('; ')}`);
+
+    // 9. Restart Persistence Verification
+    await stopExe(session.child, session.cdp);
+    session = null;
+
+    session = await launchExe(exePath, dbPath);
+    assert.equal(await session.cdp.text('#metric-available'), '94', 'Persisted Available = 94 after EXE restart');
+    assert.equal(await session.cdp.text('#metric-quarantined'), '9', 'Persisted Quarantined = 9 after EXE restart');
+    assert.equal(await session.cdp.text('#metric-outstanding'), '0', 'Persisted Outstanding = 0 after EXE restart');
+    assert.equal(session.cdp.exceptions.length, 0, 'Zero JS exceptions on restart');
+    console.log('[PASS] Full restart persistence verified across EXE close & relaunch.');
+
+    await stopExe(session.child, session.cdp);
+    session = null;
+    console.log('=== ALL WINDOWS EXE E2E TESTS PASSED AT 100% EFFECTIVENESS ===');
+  } finally {
+    if (session) await stopExe(session.child, session.cdp);
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
+}
+
+main().catch((err) => {
+  console.error('\nWINDOWS EXE E2E VERIFICATION FAILED:', err);
+  process.exit(1);
+});

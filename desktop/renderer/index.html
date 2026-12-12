@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self';" />
+  <title>MedInventory — Clinical Drug Inventory &amp; Chain of Custody</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="top-header">
+      <div class="brand-area">
+        <img src="../assets/icon.png" alt="MedInventory" class="brand-icon" />
+        <div>
+          <div class="brand-title">MedInventory</div>
+          <div class="brand-subtitle">Clinical Drug Inventory &amp; Chain of Custody · Windows Edition</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="btn-db-location" class="header-chip" title="Open local SQLite database folder">
+          <span class="status-dot"></span>
+          <span id="db-path-label">Local SQLite</span>
+        </button>
+        <button id="btn-backup-db" class="header-btn" title="Save a backup copy of the SQLite database">Backup DB</button>
+        <button id="btn-global-refresh" class="header-btn" title="Refresh live balances">↻ Refresh</button>
+      </div>
+    </header>
+
+    <!-- Main Body: Sidebar + Active Screen -->
+    <div class="workspace">
+      <aside class="sidebar" aria-label="Primary Navigation">
+        <nav class="nav-list">
+          <button class="nav-item active" data-tab="dash" id="nav-dash">
+            <span class="nav-icon">📊</span>
+            <span class="nav-text">Hub</span>
+            <span class="nav-shortcut">Alt+1</span>
+          </button>
+          <button class="nav-item" data-tab="checkout" id="nav-checkout">
+            <span class="nav-icon">⬆️</span>
+            <span class="nav-text">Check Out</span>
+            <span class="nav-shortcut">Alt+2</span>
+          </button>
+          <button class="nav-item" data-tab="return" id="nav-return">
+            <span class="nav-icon">↩️</span>
+            <span class="nav-text">Return / Account</span>
+            <span class="nav-shortcut">Alt+3</span>
+          </button>
+          <button class="nav-item" data-tab="outstanding" id="nav-outstanding">
+            <span class="nav-icon">📋</span>
+            <span class="nav-text">Outstanding</span>
+            <span class="nav-badge hidden" id="badge-outstanding">0</span>
+          </button>
+          <button class="nav-item" data-tab="inv" id="nav-inv">
+            <span class="nav-icon">📦</span>
+            <span class="nav-text">Stock</span>
+            <span class="nav-badge neutral hidden" id="badge-stock">0</span>
+          </button>
+          <button class="nav-item" data-tab="history" id="nav-history">
+            <span class="nav-icon">📜</span>
+            <span class="nav-text">Ledger</span>
+            <span class="nav-shortcut">Alt+6</span>
+          </button>
+          <div class="nav-divider"></div>
+          <button class="nav-item nav-highlight" data-tab="scan" id="nav-scan">
+            <span class="nav-icon">📷</span>
+            <span class="nav-text">Scan / Add Drug</span>
+            <span class="nav-shortcut">Alt+7</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="footer-note">On-device SQLite ledger</div>
+          <div class="footer-sub">Do not store patient identifiers. openFDA data is informational only.</div>
+        </div>
+      </aside>
+
+      <main class="main-content" id="main-content">
+        <!-- Dynamic Screen Content Rendered Here -->
+      </main>
+    </div>
+  </div>
+
+  <!-- Reusable Modal Overlay -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div id="modal-dialog" class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="modal-title" class="modal-title"></h3>
+        <button id="modal-close-x" class="modal-close-x" aria-label="Close">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+      <div id="modal-footer" class="modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="./vendor/zxing-browser.min.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

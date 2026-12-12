@@ -10,6 +10,19 @@ Features: Expo Camera barcode scanning, openFDA NDC lookup, local SQLite invento
 ## Build an installable APK/AAB
     npm i -g eas-cli && eas build -p android --profile preview
 
+## Windows Desktop Application (.exe)
+A standalone Windows desktop app lives in `desktop/` and shares the authoritative `src/ledger.js` and `src/ndc.js` logic.
+
+    cd desktop
+    npm install
+    npm run build:win
+
+Outputs:
+- `desktop/dist/MedInventory-1.0.0-Windows-Portable.exe` (single-file portable Windows executable)
+- `desktop/dist/win-unpacked/MedInventory.exe` (unpacked fast-launch Windows executable)
+
+Data is stored locally in `%APPDATA%\MedInventory\medinventory.db` (or pass `--db-path=<path>`). Run verification tests with `npm test` and `node tests/test_exe_e2e.mjs dist/win-unpacked/MedInventory.exe`.
+
 ## Open in Google Antigravity
 Open this folder as a workspace, then ask the agent: "Run npm install and npx expo start, and verify the Scan and Inventory flows."
 

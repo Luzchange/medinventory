@@ -366,6 +366,12 @@ export async function processUnlinkedReturn(db, {
   if (!qty || qty <= 0 || !Number.isInteger(qty)) throw new Error('Quantity must be positive whole number.');
   if (!reason || !reason.trim()) throw new Error('Reason and authorization explanation required for unlinked return.');
 
+  const existingOp = await db.getFirstAsync(
+    'SELECT event_id FROM inventory_events WHERE operation_id = ?',
+    [operation_id]
+  );
+  if (existingOp) return { ok: true, event_id: existingOp.event_id, duplicate: true };
+
   return await db.withExclusiveTransactionAsync(async (tx) => {
     const med = await tx.getFirstAsync('SELECT * FROM medications WHERE id = ?', [medication_id]);
     if (!med) throw new Error('Medication not found.');
@@ -417,6 +423,12 @@ export async function processReversal(db, {
 }) {
   if (!reason || !reason.trim()) throw new Error('A detailed reason is required to perform an audit reversal.');
 
+  const existingOp = await db.getFirstAsync(
+    'SELECT event_id FROM inventory_events WHERE operation_id = ?',
+    [operation_id]
+  );
+  if (existingOp) return { ok: true, reversal_event_id: existingOp.event_id, duplicate: true };
+
   return await db.withExclusiveTransactionAsync(async (tx) => {
     const target = await tx.getFirstAsync('SELECT * FROM inventory_events WHERE event_id = ?', [target_event_id]);
     if (!target) throw new Error(`Event ${target_event_id} not found.`);
@@ -455,11 +467,34 @@ export async function processReversal(db, {
       }
       await tx.runAsync('UPDATE medications SET quantity = quantity - ? WHERE id = ?', [target.quantity, med.id]);
     } else if (target.event_type === 'return_quarantine') {
-      // Reversing quarantined return: reduce quarantine stock
-      await tx.runAsync(
-        `UPDATE quarantine_stock SET quantity = quantity - ? WHERE checkout_id = ? AND medication_id = ? AND status = 'quarantined' AND quantity >= ?`,
-        [target.quantity, target.checkout_id, med.id, target.quantity]
+      // Reversing quarantined return: reduce a single matching quarantine stock row
+      const qRow = await tx.getFirstAsync(
+        `SELECT id, quantity FROM quarantine_stock
+         WHERE checkout_id = ? AND medication_id = ? AND status = 'quarantined' AND quantity >= ?
+         ORDER BY id DESC LIMIT 1`,
+        [target.checkout_id, med.id, target.quantity]
       );
+      if (qRow) {
+        const nextQty = qRow.quantity - target.quantity;
+        await tx.runAsync(
+          `UPDATE quarantine_stock SET quantity = ?, status = ?, updated_at = datetime('now') WHERE id = ?`,
+          [nextQty, nextQty <= 0 ? 'reversed' : 'quarantined', qRow.id]
+        );
+      }
+    } else if (target.event_type === 'unlinked_return') {
+      const qRow = await tx.getFirstAsync(
+        `SELECT id, quantity FROM quarantine_stock
+         WHERE checkout_id IS NULL AND medication_id = ? AND status = 'quarantined' AND quantity >= ?
+         ORDER BY id DESC LIMIT 1`,
+        [med.id, target.quantity]
+      );
+      if (qRow) {
+        const nextQty = qRow.quantity - target.quantity;
+        await tx.runAsync(
+          `UPDATE quarantine_stock SET quantity = ?, status = ?, updated_at = datetime('now') WHERE id = ?`,
+          [nextQty, nextQty <= 0 ? 'reversed' : 'quarantined', qRow.id]
+        );
+      }
     }
 
     const rev_id = generateId('evt_rev');
@@ -514,6 +549,9 @@ export async function getLineItemTallies(db, line_id) {
     events.filter(e => e.event_type === 'correction_reversal' && e.parent_event_id).map(e => e.parent_event_id)
   );
 
+  const checkoutReversed = events.some(e => e.event_type === 'checkout' && reversedIds.has(e.event_id));
+  const effectiveCheckedOut = checkoutReversed ? 0 : item.quantity_checked_out;
+
   let returned_usable = 0;
   let returned_quarantine = 0;
   let consumed = 0;
@@ -527,10 +565,12 @@ export async function getLineItemTallies(db, line_id) {
     else if (e.event_type === 'waste_loss') wasted_lost += e.quantity;
   }
 
-  const outstanding = Math.max(0, item.quantity_checked_out - returned_usable - returned_quarantine - consumed - wasted_lost);
+  const outstanding = Math.max(0, effectiveCheckedOut - returned_usable - returned_quarantine - consumed - wasted_lost);
 
   return {
-    checked_out: item.quantity_checked_out,
+    checked_out: effectiveCheckedOut,
+    original_checked_out: item.quantity_checked_out,
+    is_reversed: checkoutReversed,
     returned_usable,
     returned_quarantine,
     consumed,
@@ -551,7 +591,7 @@ export async function updateCheckoutStatus(db, checkout_id) {
   }
 
   let status = 'open';
-  if (totalOutstanding === 0 && totalCheckedOut > 0) {
+  if (totalOutstanding === 0 && lines.length > 0) {
     status = 'closed';
   } else if (totalOutstanding < totalCheckedOut) {
     status = 'partially_reconciled';
@@ -576,7 +616,7 @@ export async function getInventoryDashboard(db, { startDate, endDate, medication
   const quarantineRes = await db.getAllAsync(
     `SELECT q.medication_id, q.stock_unit, SUM(q.quantity) as quarantine_qty
      FROM quarantine_stock q
-     WHERE q.status = 'quarantined' ${medicationId ? 'AND q.medication_id = ?' : ''}
+     WHERE q.status = 'quarantined' AND q.quantity > 0 ${medicationId ? 'AND q.medication_id = ?' : ''}
      GROUP BY q.medication_id, q.stock_unit`,
     medicationId ? [medicationId] : []
   );
@@ -631,9 +671,11 @@ export async function getInventoryDashboard(db, { startDate, endDate, medication
     periodParams
   );
 
-  const reversedEventIds = new Set(
-    periodEvents.filter(e => e.event_type === 'correction_reversal' && e.parent_event_id).map(e => e.parent_event_id)
+  // Exclude events reversed at any point in time, even if the reversal falls outside the period window
+  const allReversals = await db.getAllAsync(
+    `SELECT parent_event_id FROM inventory_events WHERE event_type = 'correction_reversal' AND parent_event_id IS NOT NULL`
   );
+  const reversedEventIds = new Set(allReversals.map(r => r.parent_event_id));
 
   let periodCheckedOut = 0;
   let periodUsableReturned = 0;
@@ -740,12 +782,29 @@ export async function listInventoryEvents(db, { limit = 100, medicationId, check
   }
 
   return await db.getAllAsync(
-    `SELECT e.*, m.brand_name, m.generic_name, m.strength, m.ndc
+    `SELECT e.*, m.brand_name, m.generic_name, m.strength, m.ndc,
+            EXISTS(
+              SELECT 1 FROM inventory_events rev
+              WHERE rev.parent_event_id = e.event_id AND rev.event_type = 'correction_reversal'
+            ) as is_reversed
      FROM inventory_events e
      LEFT JOIN medications m ON e.medication_id = m.id
      ${where}
      ORDER BY e.id DESC
      LIMIT ?`,
     [...params, limit]
+  );
+}
+
+export async function listQuarantineStock(db, search = '') {
+  const q = `%${search.trim()}%`;
+  return await db.getAllAsync(
+    `SELECT q.*, m.brand_name, m.generic_name, m.strength, m.ndc
+     FROM quarantine_stock q
+     LEFT JOIN medications m ON q.medication_id = m.id
+     WHERE q.status = 'quarantined' AND q.quantity > 0
+       AND (COALESCE(m.brand_name, '') LIKE ? OR COALESCE(m.generic_name, '') LIKE ? OR COALESCE(m.ndc, '') LIKE ? OR COALESCE(q.lot_number, '') LIKE ? OR COALESCE(q.reason, '') LIKE ?)
+     ORDER BY q.id DESC`,
+    [q, q, q, q, q]
   );
 }

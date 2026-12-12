@@ -1,20 +1,34 @@
 // NDC parsing + openFDA lookup.
 const API = 'https://api.fda.gov/drug/ndc.json';
 
-// Reduce a scanned barcode to a 10 or 11 digit NDC string (digits only), or null.
+// Reduce a scanned barcode or typed NDC to digits only (8-11 digits), or null.
 export function extractNdcDigits(raw) {
   const d = String(raw || '').replace(/\D/g, '');
   if (d.length === 12 && d[0] === '3') return d.slice(1, 11); // UPC-A: 3 + 10-digit NDC + check digit
   if (d.length === 13) return d.slice(2, 12); // EAN-13 with leading 0/3 prefix: best effort
-  if (d.length === 10 || d.length === 11) return d;
+  if (d.length >= 8 && d.length <= 11) return d;
   return null;
 }
 
-// Candidate openFDA product_ndc strings (labeler-product) for the digits.
-export function productNdcCandidates(digits) {
-  if (!digits) return [];
+// Candidate openFDA product_ndc strings (labeler-product) for the digits or hyphenated input.
+export function productNdcCandidates(digits, raw = '') {
   const out = [];
-  const add = (a, b) => { const v = `${a}-${b}`; if (!out.includes(v)) out.push(v); };
+  const add = (a, b) => {
+    if (!a || !b) return;
+    const v = `${a}-${b}`;
+    if (!out.includes(v)) out.push(v);
+  };
+
+  // If user typed a hyphenated NDC (e.g. 0002-3227 or 0002-3227-30), try exact split first
+  const hyphenMatch = String(raw || '').trim().match(/^(\d{4,5})-(\d{3,4})(?:-\d{1,2})?$/);
+  if (hyphenMatch) {
+    const [, l, p] = hyphenMatch;
+    add(l, p);
+    if (l.length === 5 && l.startsWith('0')) add(l.slice(1), p);
+    if (p.length === 4 && p.startsWith('0')) add(l, p.slice(1));
+  }
+
+  if (!digits) return out;
   if (digits.length === 11) {            // 5-4-2 billing format
     add(digits.slice(0, 5), digits.slice(5, 9));
     // openFDA stores un-padded segments, e.g. 0002-3227 or 50580-506
@@ -25,6 +39,12 @@ export function productNdcCandidates(digits) {
     add(digits.slice(0, 4), digits.slice(4, 8));   // 4-4-2
     add(digits.slice(0, 5), digits.slice(5, 8));   // 5-3-2
     add(digits.slice(0, 5), digits.slice(5, 9));   // 5-4-1
+  } else if (digits.length === 8) {       // product_ndc without package segment (4-4 or 5-3)
+    add(digits.slice(0, 4), digits.slice(4, 8));
+    add(digits.slice(0, 5), digits.slice(5, 8));
+  } else if (digits.length === 9) {       // product_ndc without package segment (5-4)
+    add(digits.slice(0, 5), digits.slice(5, 9));
+    if (digits.startsWith('0')) add(digits.slice(1, 5), digits.slice(5, 9));
   }
   return out;
 }
@@ -47,7 +67,7 @@ function normalize(r, scanned, ndcUsed) {
 // Returns a normalized drug record or null if not found. Throws on network errors.
 export async function lookupByBarcode(raw) {
   const digits = extractNdcDigits(raw);
-  for (const cand of productNdcCandidates(digits)) {
+  for (const cand of productNdcCandidates(digits, raw)) {
     const url = `${API}?search=product_ndc:"${encodeURIComponent(cand)}"&limit=1`;
     const res = await fetch(url);
     if (res.status === 404) continue;          // openFDA returns 404 for no matches
