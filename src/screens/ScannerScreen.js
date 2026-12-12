@@ -2,7 +2,7 @@ import React, { useState, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, TextInput, ScrollView, Alert } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { lookupByBarcode } from '../ndc';
-import { addMedication, findByNdc } from '../db';
+import { addMedication, findByNdc, findLocalCode, saveLocalCode } from '../db';
 import { c } from '../theme';
 
 export default function ScannerScreen({ onSaved }) {
@@ -30,9 +30,33 @@ export default function ScannerScreen({ onSaved }) {
     if (locked.current) return;
     locked.current = true; setBusy(true);
     try {
+      // 1. Check locally stored QR codes & custom barcodes first (100% offline)
+      const local = await findLocalCode(code);
+      if (local) {
+        setForm(f => ({
+          ...f,
+          lot_number: local.lot_number || f.lot_number,
+          expiry_date: local.expiry_date || f.expiry_date,
+          location: local.location || f.location,
+          notes: local.notes || f.notes,
+        }));
+        setDrug({
+          ndc: local.ndc || code,
+          barcode: local.code_value,
+          brand_name: local.brand_name || local.label || '',
+          generic_name: local.generic_name || '',
+          strength: local.strength || '',
+          dosage_form: local.dosage_form || '',
+          route: local.route || '',
+          labeler: local.labeler || 'Local Registry',
+          stock_unit: local.stock_unit || 'tablets',
+        });
+        return;
+      }
+
       const d = await lookupByBarcode(code);
       if (!d) {
-        Alert.alert('Not found', `No FDA NDC match for ${code}. Add it manually?`, [
+        Alert.alert('Not found', `No local code or FDA NDC match for ${code}. Add it manually?`, [
           { text: 'Rescan', onPress: reset },
           { text: 'Add manually', onPress: () => setDrug({ ndc: code, barcode: code, brand_name: '', generic_name: '', manual: true }) },
         ]);
@@ -42,12 +66,25 @@ export default function ScannerScreen({ onSaved }) {
         setDrug(d);
       }
     } catch (e) {
-      Alert.alert('Lookup failed', e.message || 'Check your connection.', [{ text: 'OK', onPress: reset }]);
+      Alert.alert('Lookup failed', e.message || 'Check your connection.', [
+        { text: 'Rescan', onPress: reset },
+        { text: 'Add manually', onPress: () => setDrug({ ndc: code, barcode: code, brand_name: '', generic_name: '', manual: true }) },
+      ]);
     } finally { setBusy(false); }
   };
 
   const save = async () => {
-    await addMedication({ ...drug, ...form });
+    const newId = await addMedication({ ...drug, ...form });
+    if (drug.manual && drug.barcode) {
+      await saveLocalCode({
+        code_value: drug.barcode,
+        code_type: 'qr',
+        label: drug.brand_name || drug.generic_name || drug.barcode,
+        medication_id: newId,
+        ...drug,
+        ...form,
+      });
+    }
     Alert.alert('Saved', `${drug.brand_name || drug.generic_name || drug.ndc} added to inventory.`);
     reset(); onSaved && onSaved();
   };

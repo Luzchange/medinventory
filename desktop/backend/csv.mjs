@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { listMedications } from './db.mjs';
+import { listMedications, listLocalCodes } from './db.mjs';
 import { listOutstandingCheckouts, listInventoryEvents } from '../core/ledger.js';
 
 export const esc = (v) => {
@@ -27,6 +27,12 @@ export const OUTSTANDING_COLUMNS = [
   'quantity_checked_out', 'usable_quantity_returned', 'quarantined_quantity_returned',
   'quantity_consumed', 'quantity_wasted_or_lost', 'quantity_outstanding',
   'person_or_team', 'destination', 'issued_at', 'expected_return_date', 'status', 'overdue',
+];
+
+export const LOCAL_CODES_COLUMNS = [
+  'id', 'code_value', 'code_type', 'label', 'medication_id', 'brand_name', 'generic_name',
+  'ndc', 'strength', 'dosage_form', 'route', 'labeler', 'stock_unit', 'lot_number',
+  'expiry_date', 'location', 'notes', 'created_at', 'updated_at',
 ];
 
 export function buildCsv(columns, rows) {
@@ -146,6 +152,40 @@ export async function buildOutstandingCheckoutsCsv(db) {
     defaultFilename: `outstanding-checkouts-${stamp}.csv`,
     rowCount: rows.length,
     content: '\uFEFF' + buildCsv(OUTSTANDING_COLUMNS, rows),
+  };
+}
+
+export async function buildLocalCodesCsv(db) {
+  const codes = await listLocalCodes(db, '');
+  if (!codes.length) throw new Error('No local QR codes or custom barcodes stored yet.');
+
+  const rows = codes.map((r) => ({
+    id: r.id,
+    code_value: r.code_value,
+    code_type: r.code_type,
+    label: r.label || '',
+    medication_id: r.medication_id || '',
+    brand_name: r.brand_name || '',
+    generic_name: r.generic_name || '',
+    ndc: r.ndc || '',
+    strength: r.strength || '',
+    dosage_form: r.dosage_form || '',
+    route: r.route || '',
+    labeler: r.labeler || '',
+    stock_unit: r.stock_unit || 'tablets',
+    lot_number: r.lot_number || '',
+    expiry_date: r.expiry_date || '',
+    location: r.location || '',
+    notes: r.notes || '',
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+  }));
+
+  const stamp = new Date().toISOString().slice(0, 10);
+  return {
+    defaultFilename: `local-qr-barcodes-${stamp}.csv`,
+    rowCount: rows.length,
+    content: '\uFEFF' + buildCsv(LOCAL_CODES_COLUMNS, rows),
   };
 }
 

@@ -289,6 +289,74 @@ html, body {
   font-weight: 700;
 }
 
+/* Local QR / Barcode Preview & Printable Label */
+.code-preview-box {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 18px 16px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.code-preview-box svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
+.code-preview-title {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.code-preview-meta {
+  font-size: 12px;
+  color: var(--mute);
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: #F8FAFC;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.checkbox-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--primary);
+}
+
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+  #printable-label-area,
+  #printable-label-area * {
+    visibility: visible !important;
+  }
+  #printable-label-area {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 100%;
+    border: none !important;
+    box-shadow: none !important;
+  }
+}
+
 .footer-note {
   font-size: 11px;
   font-weight: 700;

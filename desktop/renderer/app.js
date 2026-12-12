@@ -10,7 +10,7 @@
     // Navigation context
     preselectedCheckoutId: null,
     // Screen local states
-    invSubTab: 'onhand', // 'onhand' | 'quarantine'
+    invSubTab: 'onhand', // 'onhand' | 'quarantine' | 'localcodes'
     invSearch: '',
     coSearch: '',
     coSelectedMed: null,
@@ -82,6 +82,301 @@
       state.operatorName = name.trim();
       localStorage.setItem('medinv_operator', state.operatorName);
     }
+  }
+
+  // ---------------- Offline QR Code & Code 128B Barcode SVG Generators ----------------
+  const CODE128_PATTERNS = [
+    '212222','222122','222221','121223','121322','131222','122213','122312','132212','221213',
+    '221312','231212','112232','122132','122231','113222','123122','123221','223211','221132',
+    '221231','213212','223112','312131','311222','321122','321221','312212','322112','322211',
+    '212123','212321','232121','111323','131123','131321','112313','132113','132311','211313',
+    '231113','231311','112133','112331','132131','113123','113321','133121','313121','211331',
+    '231131','213113','213311','213131','311123','311321','331121','312113','312311','332111',
+    '314111','221411','431111','111224','111422','121124','121421','141122','141221','112214',
+    '112412','122114','122411','142112','142211','241211','221114','413111','241112','134111',
+    '111242','121142','121241','114212','124112','124211','411212','421112','421211','212141',
+    '214121','412121','111143','111341','131141','114113','114311','411113','411311','113141',
+    '114131','311141','411131','211412','211214','211232','2331112',
+  ];
+
+  function buildCode128Svg(text) {
+    const clean = String(text || '').replace(/[^\x20-\x7E]/g, '');
+    if (!clean) return '<div class="item-sub">Enter ASCII characters for Code 128 barcode</div>';
+    const codes = [104]; // Start Code B
+    let checksum = 104;
+    for (let i = 0; i < clean.length; i++) {
+      const code = clean.charCodeAt(i) - 32;
+      codes.push(code);
+      checksum += code * (i + 1);
+    }
+    codes.push(checksum % 103);
+    codes.push(106); // Stop pattern
+
+    const quiet = 10;
+    const barW = 2;
+    const barH = 74;
+    let x = quiet;
+    const rects = [];
+    for (const c of codes) {
+      const pat = CODE128_PATTERNS[c];
+      for (let i = 0; i < pat.length; i++) {
+        const w = Number(pat[i]) * barW;
+        if (i % 2 === 0) {
+          rects.push(`<rect x="${x}" y="8" width="${w}" height="${barH}" fill="#111827"/>`);
+        }
+        x += w;
+      }
+    }
+    const totalW = x + quiet;
+    const totalH = barH + 34;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${totalW} ${totalH}" width="${Math.min(420, totalW)}" height="${totalH}" role="img" aria-label="Code 128 barcode ${esc(clean)}">` +
+      `<rect width="${totalW}" height="${totalH}" fill="#ffffff"/>` +
+      rects.join('') +
+      `<text x="${totalW / 2}" y="${barH + 26}" text-anchor="middle" font-family="Consolas, monospace" font-size="13" font-weight="700" fill="#111827">${esc(clean)}</text>` +
+      `</svg>`;
+  }
+
+  function buildQrSvg(text, size = 210) {
+    const clean = String(text || '').trim();
+    if (!clean) return '<div class="item-sub">Enter value to preview QR code</div>';
+    if (window.ZXingBrowser && window.ZXingBrowser.BrowserQRCodeSvgWriter) {
+      try {
+        const writer = new window.ZXingBrowser.BrowserQRCodeSvgWriter();
+        const svgEl = writer.write(clean, size, size);
+        svgEl.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        svgEl.style.background = '#ffffff';
+        return svgEl.outerHTML;
+      } catch (err) {
+        return `<div class="item-sub text-danger">QR render error: ${esc(err.message)}</div>`;
+      }
+    }
+    return '<div class="item-sub">QR generator unavailable</div>';
+  }
+
+  function renderCodeGraphicSvg(codeValue, codeType = 'qr') {
+    if (codeType === 'barcode') return buildCode128Svg(codeValue);
+    return buildQrSvg(codeValue, 210);
+  }
+
+  function generateLocalCodeToken(prefix = 'JMAS') {
+    const ts = Date.now().toString(36).toUpperCase().slice(-5);
+    const rnd = Math.random().toString(36).toUpperCase().slice(2, 6);
+    return `${prefix}-${ts}-${rnd}`;
+  }
+
+  function openCodePreviewModal(record) {
+    const codeType = record.code_type || 'qr';
+    const svgHtml = renderCodeGraphicSvg(record.code_value, codeType);
+    const typeLabel = codeType === 'barcode' ? 'Code 128 Barcode' : (codeType === 'datamatrix' ? 'QR / Matrix Label' : 'QR Code');
+    openModal({
+      title: `Local ${typeLabel} Label`,
+      bodyHtml: `
+        <div id="printable-label-area" class="code-preview-box">
+          <div class="code-preview-title">${esc(record.label || record.brand_name || record.code_value)}</div>
+          ${record.strength || record.lot_number ? `<div class="code-preview-meta">${esc([record.strength, record.lot_number ? `Lot ${record.lot_number}` : '', record.expiry_date ? `Exp ${record.expiry_date}` : ''].filter(Boolean).join(' · '))}</div>` : ''}
+          <div style="margin:6px 0">${svgHtml}</div>
+          <div class="mono" style="font-weight:700; word-break:break-all">${esc(record.code_value)}</div>
+          ${record.location ? `<div class="code-preview-meta">Location: ${esc(record.location)}</div>` : ''}
+        </div>
+        <p class="item-sub" style="margin:10px 0 0; text-align:center">
+          Scan this ${codeType === 'barcode' ? 'barcode' : 'QR code'} with MedInventory's camera or Toughpad scanner anytime — works 100% offline.
+        </p>
+      `,
+      buttons: [
+        {
+          label: 'Save SVG',
+          cls: 'btn-outline',
+          onClick: () => {
+            const blob = new Blob([svgHtml], { type: 'image/svg+xml;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            const safeName = String(record.code_value || 'local-code').replace(/[^A-Za-z0-9_-]+/g, '_');
+            a.href = url;
+            a.download = `${safeName}-${codeType}.svg`;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            showToast(`Downloaded ${safeName}-${codeType}.svg`, 'ok');
+            return false;
+          },
+        },
+        {
+          label: '🖨️ Print Label',
+          cls: 'btn-primary',
+          onClick: () => {
+            window.print();
+            return false;
+          },
+        },
+        { label: 'Close', cls: 'btn-ghost' },
+      ],
+    });
+  }
+
+  async function openLocalCodeEditorModal(initial = {}, onSaved = null) {
+    const meds = await api.meds.list('');
+    const isEdit = Boolean(initial.id);
+    const curType = initial.code_type || 'qr';
+    const curVal = initial.code_value || '';
+    const curMedId = initial.medication_id ? String(initial.medication_id) : '';
+
+    openModal({
+      title: isEdit ? 'Edit Local QR / Barcode' : 'Register Local QR Code / Barcode',
+      bodyHtml: `
+        <div class="field">
+          <label class="label" for="lc-value">QR Code or Barcode Value *</label>
+          <div class="qty-row">
+            <input type="text" class="input mono" id="lc-value" value="${esc(curVal)}" placeholder="Scan or enter e.g. JMAS-KIT-001" />
+            <button type="button" class="btn btn-outline btn-sm" id="lc-autogen-btn">Generate ID</button>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label class="label" for="lc-type">Code Format</label>
+            <select class="select" id="lc-type">
+              <option value="qr" ${curType === 'qr' ? 'selected' : ''}>QR Code (QRC)</option>
+              <option value="barcode" ${curType === 'barcode' ? 'selected' : ''}>Barcode (Code 128 / 1D)</option>
+              <option value="datamatrix" ${curType === 'datamatrix' ? 'selected' : ''}>DataMatrix / 2D</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="label" for="lc-label">Display Label *</label>
+            <input type="text" class="input" id="lc-label" value="${esc(initial.label || initial.brand_name || '')}" placeholder="e.g. Trauma Kit #1 — Amoxicillin" />
+          </div>
+        </div>
+        <div class="field">
+          <label class="label" for="lc-med-link">Link to Existing Stock Medication (Optional)</label>
+          <select class="select" id="lc-med-link">
+            <option value="">— Standalone local code (not linked to a specific lot) —</option>
+            ${meds.map((m) => `<option value="${m.id}" ${String(m.id) === curMedId ? 'selected' : ''}>${esc(m.brand_name || m.generic_name || m.ndc)} ${m.strength ? `(${esc(m.strength)})` : ''} · Lot ${esc(m.lot_number || 'N/A')} [${m.quantity} ${esc(m.stock_unit)}]</option>`).join('')}
+          </select>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label class="label" for="lc-brand">Brand / Drug Name</label>
+            <input type="text" class="input" id="lc-brand" value="${esc(initial.brand_name || '')}" placeholder="e.g. Amoxicillin" />
+          </div>
+          <div class="field">
+            <label class="label" for="lc-strength">Strength</label>
+            <input type="text" class="input" id="lc-strength" value="${esc(initial.strength || '')}" placeholder="e.g. 500 mg" />
+          </div>
+        </div>
+        <div class="field-row-3">
+          <div class="field">
+            <label class="label" for="lc-unit">Stock Unit</label>
+            <input type="text" class="input" id="lc-unit" value="${esc(initial.stock_unit || 'tablets')}" />
+          </div>
+          <div class="field">
+            <label class="label" for="lc-lot">Lot Number</label>
+            <input type="text" class="input" id="lc-lot" value="${esc(initial.lot_number || '')}" />
+          </div>
+          <div class="field">
+            <label class="label" for="lc-loc">Location</label>
+            <input type="text" class="input" id="lc-loc" value="${esc(initial.location || '')}" />
+          </div>
+        </div>
+        <div class="field">
+          <label class="label" for="lc-notes">Notes (No PHI / PII)</label>
+          <input type="text" class="input" id="lc-notes" value="${esc(initial.notes || '')}" placeholder="Kit ID, repackaging details, or storage note..." />
+        </div>
+        <div class="code-preview-box" id="lc-live-preview" style="padding:12px"></div>
+      `,
+      onMount: (bodyEl) => {
+        const valEl = bodyEl.querySelector('#lc-value');
+        const typeEl = bodyEl.querySelector('#lc-type');
+        const medEl = bodyEl.querySelector('#lc-med-link');
+        const previewEl = bodyEl.querySelector('#lc-live-preview');
+
+        const refreshPreview = () => {
+          const v = valEl.value.trim();
+          const t = typeEl.value;
+          previewEl.innerHTML = v
+            ? renderCodeGraphicSvg(v, t)
+            : '<div class="item-sub">Enter or generate a value above to preview scannable QR / Barcode</div>';
+        };
+
+        valEl.addEventListener('input', refreshPreview);
+        typeEl.addEventListener('change', refreshPreview);
+
+        bodyEl.querySelector('#lc-autogen-btn').addEventListener('click', () => {
+          valEl.value = generateLocalCodeToken('JMAS');
+          refreshPreview();
+        });
+
+        medEl.addEventListener('change', () => {
+          const m = meds.find((x) => String(x.id) === medEl.value);
+          if (m) {
+            if (!bodyEl.querySelector('#lc-label').value.trim()) {
+              bodyEl.querySelector('#lc-label').value = `${m.brand_name || m.generic_name || m.ndc}${m.lot_number ? ` (${m.lot_number})` : ''}`;
+            }
+            bodyEl.querySelector('#lc-brand').value = m.brand_name || m.generic_name || '';
+            bodyEl.querySelector('#lc-strength').value = m.strength || '';
+            bodyEl.querySelector('#lc-unit').value = m.stock_unit || 'tablets';
+            bodyEl.querySelector('#lc-lot').value = m.lot_number || '';
+            bodyEl.querySelector('#lc-loc').value = m.location || '';
+          }
+        });
+
+        refreshPreview();
+      },
+      buttons: [
+        ...(isEdit ? [{
+          label: 'Delete',
+          id: 'modal-delete-local-code',
+          cls: 'btn-danger',
+          onClick: async () => {
+            try {
+              await api.codes.delete(initial.id);
+              showToast('Local code removed from registry.', 'ok');
+              if (onSaved) await onSaved();
+            } catch (err) {
+              showToast(`Delete failed: ${err.message}`, 'error');
+              return false;
+            }
+          },
+        }] : []),
+        { label: 'Cancel', cls: 'btn-ghost' },
+        {
+          label: isEdit ? 'Save Local Code' : 'Store Local Code',
+          id: 'modal-save-local-code',
+          cls: 'btn-primary',
+          onClick: async (bodyEl) => {
+            const codeValue = bodyEl.querySelector('#lc-value').value.trim();
+            if (!codeValue) {
+              showToast('Please enter or generate a QR code or barcode value.', 'warn');
+              return false;
+            }
+            const linkedId = bodyEl.querySelector('#lc-med-link').value;
+            const linkedMed = meds.find((x) => String(x.id) === linkedId);
+            try {
+              await api.codes.save({
+                id: initial.id || undefined,
+                code_value: codeValue,
+                code_type: bodyEl.querySelector('#lc-type').value,
+                label: bodyEl.querySelector('#lc-label').value.trim() || bodyEl.querySelector('#lc-brand').value.trim() || codeValue,
+                medication_id: linkedId ? Number(linkedId) : null,
+                brand_name: bodyEl.querySelector('#lc-brand').value.trim(),
+                generic_name: linkedMed ? linkedMed.generic_name : (initial.generic_name || ''),
+                ndc: linkedMed ? linkedMed.ndc : (initial.ndc || ''),
+                strength: bodyEl.querySelector('#lc-strength').value.trim(),
+                dosage_form: linkedMed ? linkedMed.dosage_form : (initial.dosage_form || ''),
+                route: linkedMed ? linkedMed.route : (initial.route || ''),
+                labeler: linkedMed ? linkedMed.labeler : (initial.labeler || ''),
+                stock_unit: bodyEl.querySelector('#lc-unit').value.trim() || 'tablets',
+                lot_number: bodyEl.querySelector('#lc-lot').value.trim(),
+                expiry_date: linkedMed ? linkedMed.expiry_date : (initial.expiry_date || ''),
+                location: bodyEl.querySelector('#lc-loc').value.trim(),
+                notes: bodyEl.querySelector('#lc-notes').value.trim(),
+              });
+              showToast(`Stored local code "${codeValue}" offline.`, 'ok');
+              if (onSaved) await onSaved();
+            } catch (err) {
+              showToast(`Could not store local code: ${err.message}`, 'error');
+              return false;
+            }
+          },
+        },
+      ],
+    });
   }
 
   // ---------------- Toasts ----------------
@@ -1347,20 +1642,24 @@
       <div class="page-header">
         <div>
           <h1 class="page-title">Stock Inventory</h1>
-          <p class="page-subtitle">Manage on-hand usable stock lots, expiry tracking, and quarantined medication holdings</p>
+          <p class="page-subtitle">Manage on-hand usable stock lots, quarantined holdings, and locally developed QR / barcodes</p>
         </div>
         <div class="btn-row">
-          <button class="btn btn-primary" id="inv-add-btn">+ Scan / Add Medication</button>
-          <button class="btn btn-outline" id="inv-export-btn">Export CSV</button>
+          ${state.invSubTab === 'localcodes'
+            ? `<button class="btn btn-primary" id="inv-add-local-code-btn">+ Register Local QR / Barcode</button>
+               <button class="btn btn-outline" id="inv-export-codes-btn">Export Codes CSV</button>`
+            : `<button class="btn btn-primary" id="inv-add-btn">+ Scan / Add Medication</button>
+               <button class="btn btn-outline" id="inv-export-btn">Export CSV</button>`}
         </div>
       </div>
 
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px">
         <div class="segment-bar" style="margin-bottom:0">
-          <button class="segment-btn ${state.invSubTab === 'onhand' ? 'active' : ''}" id="inv-tab-onhand">📦 On-Hand Usable Stock</button>
-          <button class="segment-btn ${state.invSubTab === 'quarantine' ? 'active' : ''}" id="inv-tab-quarantine">⚠️ Quarantined Holdings</button>
+          <button class="segment-btn ${state.invSubTab === 'onhand' ? 'active' : ''}" id="inv-tab-onhand">📦 On-Hand Stock</button>
+          <button class="segment-btn ${state.invSubTab === 'quarantine' ? 'active' : ''}" id="inv-tab-quarantine">⚠️ Quarantined</button>
+          <button class="segment-btn ${state.invSubTab === 'localcodes' ? 'active' : ''}" id="inv-tab-localcodes">🏷️ Local QR / Barcodes</button>
         </div>
-        <input type="text" class="input" style="max-width:360px" id="inv-search" placeholder="Search name, NDC, lot, location, barcode..." value="${esc(state.invSearch)}" />
+        <input type="text" class="input" style="max-width:360px" id="inv-search" placeholder="${state.invSubTab === 'localcodes' ? 'Search QR/barcode value, label, drug, lot...' : 'Search name, NDC, lot, location, QR/barcode...'}" value="${esc(state.invSearch)}" />
       </div>
 
       <div id="inv-list"></div>
@@ -1406,6 +1705,34 @@
           </div>
         `,
         buttons: [
+          {
+            label: '+ Local QR / Barcode',
+            id: 'modal-create-local-code',
+            cls: 'btn-outline',
+            onClick: () => {
+              setTimeout(() => {
+                openLocalCodeEditorModal({
+                  code_value: item.barcode || generateLocalCodeToken('JMAS'),
+                  code_type: 'qr',
+                  label: `${item.brand_name || item.generic_name || item.ndc}${item.lot_number ? ` (${item.lot_number})` : ''}`,
+                  medication_id: item.id,
+                  brand_name: item.brand_name,
+                  generic_name: item.generic_name,
+                  ndc: item.ndc,
+                  strength: item.strength,
+                  dosage_form: item.dosage_form,
+                  route: item.route,
+                  labeler: item.labeler,
+                  stock_unit: item.stock_unit,
+                  lot_number: item.lot_number,
+                  expiry_date: item.expiry_date,
+                  location: item.location,
+                }, async () => {
+                  await loadList();
+                });
+              }, 0);
+            },
+          },
           {
             label: 'Delete',
             id: 'modal-delete-med',
@@ -1456,6 +1783,76 @@
     }
 
     async function loadList() {
+      if (state.invSubTab === 'localcodes') {
+        const codes = await api.codes.list(state.invSearch);
+        if (!codes.length) {
+          listEl.innerHTML = `<div class="empty-state">No locally developed QR codes or custom barcodes stored yet. Click <strong>+ Register Local QR / Barcode</strong> to create or store one offline.</div>`;
+          return;
+        }
+        listEl.innerHTML = `
+          <div class="card" style="padding:0; overflow:hidden">
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Format</th>
+                    <th>Code Value</th>
+                    <th>Label &amp; Medication</th>
+                    <th>Lot &amp; Location</th>
+                    <th>Linked Stock</th>
+                    <th style="text-align:right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${codes.map((lc) => {
+                    const fmtCls = lc.code_type === 'qr' ? 'badge-primary' : (lc.code_type === 'barcode' ? 'badge-info' : 'badge-warn');
+                    const fmtText = lc.code_type === 'qr' ? 'QR CODE' : (lc.code_type === 'barcode' ? 'BARCODE' : 'DATAMATRIX');
+                    return `
+                      <tr>
+                        <td><span class="badge ${fmtCls}">${fmtText}</span></td>
+                        <td class="mono" style="font-weight:700">${esc(lc.code_value)}</td>
+                        <td>
+                          <strong>${esc(lc.label || lc.brand_name || lc.code_value)}</strong>
+                          ${lc.brand_name || lc.strength ? `<div class="item-sub">${esc([lc.brand_name, lc.strength].filter(Boolean).join(' · '))}</div>` : ''}
+                          ${lc.notes ? `<div class="item-sub">${esc(lc.notes)}</div>` : ''}
+                        </td>
+                        <td>
+                          <div>Lot: ${esc(lc.lot_number || 'N/A')}</div>
+                          <div class="item-sub">${esc(lc.location || 'No location')}</div>
+                        </td>
+                        <td>
+                          ${lc.medication_id
+                            ? `<span class="badge badge-ok">${lc.linked_quantity ?? 0} ${esc(lc.linked_stock_unit || lc.stock_unit)}</span>`
+                            : `<span class="badge badge-mute">Standalone</span>`}
+                        </td>
+                        <td style="text-align:right; white-space:nowrap">
+                          <button class="btn btn-outline btn-sm" data-preview-lc="${lc.id}">QR / Print</button>
+                          <button class="btn btn-outline btn-sm" data-edit-lc="${lc.id}" style="margin-left:4px">Edit</button>
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+
+        listEl.querySelectorAll('[data-preview-lc]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const rec = codes.find((x) => x.id === Number(btn.dataset.previewLc));
+            if (rec) openCodePreviewModal(rec);
+          });
+        });
+        listEl.querySelectorAll('[data-edit-lc]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const rec = codes.find((x) => x.id === Number(btn.dataset.editLc));
+            if (rec) openLocalCodeEditorModal(rec, loadList);
+          });
+        });
+        return;
+      }
+
       if (state.invSubTab === 'quarantine') {
         const qRows = await api.ledger.quarantine(state.invSearch);
         if (!qRows.length) {
@@ -1539,6 +1936,7 @@
                       <td>
                         <div class="mono">${esc(item.ndc)}</div>
                         ${item.barcode ? `<div class="item-sub mono">${esc(item.barcode)}</div>` : ''}
+                        ${Number(item.local_code_count) > 0 ? `<div style="margin-top:3px"><span class="badge badge-info">${item.local_code_count} local QR/bar</span></div>` : ''}
                       </td>
                       <td>
                         <div>Lot: <strong>${esc(item.lot_number || 'N/A')}</strong></div>
@@ -1583,8 +1981,18 @@
       state.invSubTab = 'quarantine';
       renderInventory(main);
     });
-    main.querySelector('#inv-add-btn').addEventListener('click', () => navigate('scan'));
-    main.querySelector('#inv-export-btn').addEventListener('click', () => runCsvExport('balances'));
+    main.querySelector('#inv-tab-localcodes').addEventListener('click', () => {
+      state.invSubTab = 'localcodes';
+      renderInventory(main);
+    });
+    const addBtn = main.querySelector('#inv-add-btn');
+    if (addBtn) addBtn.addEventListener('click', () => navigate('scan'));
+    const exportBtn = main.querySelector('#inv-export-btn');
+    if (exportBtn) exportBtn.addEventListener('click', () => runCsvExport('balances'));
+    const addLcBtn = main.querySelector('#inv-add-local-code-btn');
+    if (addLcBtn) addLcBtn.addEventListener('click', () => openLocalCodeEditorModal({}, loadList));
+    const exportLcBtn = main.querySelector('#inv-export-codes-btn');
+    if (exportLcBtn) exportLcBtn.addEventListener('click', () => runCsvExport('local_codes'));
 
     await loadList();
   }
@@ -1774,20 +2182,23 @@
       <div class="page-header">
         <div>
           <h1 class="page-title">Scan or Add Medication</h1>
-          <p class="page-subtitle">Use a USB barcode scanner, webcam, manual NDC lookup (openFDA), or offline manual entry</p>
+          <p class="page-subtitle">Scan locally developed QR codes &amp; barcodes (offline), query openFDA NDCs, or add manually</p>
         </div>
-        <button class="btn btn-primary" id="scan-add-manual-btn">+ Add Manually (Offline)</button>
+        <div class="btn-row">
+          <button class="btn btn-outline" id="scan-manage-local-btn">🏷️ Local QR / Barcodes</button>
+          <button class="btn btn-primary" id="scan-add-manual-btn">+ Add Manually (Offline)</button>
+        </div>
       </div>
 
       <div class="grid-2">
         <div class="card">
-          <div class="section-title" style="margin-top:0">USB Barcode Scanner / Manual NDC Lookup</div>
+          <div class="section-title" style="margin-top:0">Local QR / Barcode &amp; FDA NDC Lookup</div>
           <p class="item-sub" style="margin-bottom:12px">
-            Focus the field below and scan with a USB/Bluetooth barcode scanner, or enter a 10–12 digit NDC/UPC barcode and press Enter to query openFDA.
+            Scan with your Toughpad/USB barcode reader or type any locally registered QR code, custom barcode, or NDC. Checks your local offline registry first, then openFDA.
           </p>
           <div class="toolbar">
-            <input type="text" class="input" style="flex:1; font-size:15px; font-weight:600" id="scan-barcode-input" placeholder="Scan barcode or type NDC (e.g. 0002-3227)" autocomplete="off" />
-            <button class="btn btn-primary" id="scan-lookup-btn">Look Up FDA</button>
+            <input type="text" class="input" style="flex:1; font-size:15px; font-weight:600" id="scan-barcode-input" placeholder="Scan QR code, custom barcode, or NDC..." autocomplete="off" />
+            <button class="btn btn-primary" id="scan-lookup-btn">Look Up</button>
           </div>
           <div id="scan-lookup-status"></div>
 
@@ -1839,26 +2250,38 @@
         const res = await api.meds.lookupBarcode(code);
         stopWebcam();
         if (res.found && res.drug) {
-          state.scanDrug = { ...res.drug, manual: false };
+          state.scanDrug = {
+            ...res.drug,
+            manual: false,
+            lookupSource: res.source || 'fda',
+            localCode: res.localCode || null,
+            linkedMed: res.existing || null,
+          };
           state.scanForm = {
             quantity: '1',
-            stock_unit: (res.existing && res.existing.stock_unit) || res.inferredUnit || 'tablets',
-            lot_number: (res.existing && res.existing.lot_number) || '',
-            expiry_date: '',
-            location: (res.existing && res.existing.location) || '',
-            notes: '',
+            stock_unit: res.drug.stock_unit || (res.existing && res.existing.stock_unit) || res.inferredUnit || 'tablets',
+            lot_number: res.drug.lot_number || (res.existing && res.existing.lot_number) || '',
+            expiry_date: res.drug.expiry_date || (res.existing && res.existing.expiry_date) || '',
+            location: res.drug.location || (res.existing && res.existing.location) || '',
+            notes: res.drug.notes || '',
           };
           state.scanMode = 'form';
           renderScan(main);
         } else {
           statusEl.innerHTML = `
             <div class="banner banner-warn">
-              No FDA NDC match found for <span class="mono"><strong>${esc(code)}</strong></span>.
-              <div style="margin-top:10px">
-                <button class="btn btn-primary btn-sm" id="scan-fallback-manual">Add "${esc(code)}" Manually</button>
+              No local code or FDA NDC match found for <span class="mono"><strong>${esc(code)}</strong></span>.
+              <div class="btn-row" style="margin-top:10px">
+                <button class="btn btn-primary btn-sm" id="scan-register-local">🏷️ Register as Local QR / Barcode</button>
+                <button class="btn btn-outline btn-sm" id="scan-fallback-manual">Add "${esc(code)}" Manually to Stock</button>
               </div>
             </div>
           `;
+          statusEl.querySelector('#scan-register-local').addEventListener('click', () => {
+            openLocalCodeEditorModal({ code_value: code, code_type: 'qr' }, () => {
+              showToast(`Local code "${code}" ready to scan anytime.`, 'ok');
+            });
+          });
           statusEl.querySelector('#scan-fallback-manual').addEventListener('click', () => {
             openManualDrugForm(main, code);
           });
@@ -1866,12 +2289,16 @@
       } catch (err) {
         statusEl.innerHTML = `
           <div class="banner banner-danger">
-            FDA Lookup error: ${esc(err.message)} (offline or API unavailable).
-            <div style="margin-top:10px">
-              <button class="btn btn-primary btn-sm" id="scan-offline-manual">Add "${esc(code)}" Manually Offline</button>
+            Lookup error: ${esc(err.message)} (offline or API unavailable).
+            <div class="btn-row" style="margin-top:10px">
+              <button class="btn btn-primary btn-sm" id="scan-offline-register">🏷️ Register as Local QR / Barcode</button>
+              <button class="btn btn-outline btn-sm" id="scan-offline-manual">Add "${esc(code)}" Manually Offline</button>
             </div>
           </div>
         `;
+        statusEl.querySelector('#scan-offline-register').addEventListener('click', () => {
+          openLocalCodeEditorModal({ code_value: code, code_type: 'qr' });
+        });
         statusEl.querySelector('#scan-offline-manual').addEventListener('click', () => {
           openManualDrugForm(main, code);
         });
@@ -1891,6 +2318,11 @@
     main.querySelector('#scan-add-manual-btn').addEventListener('click', () => {
       stopWebcam();
       openManualDrugForm(main, inputEl.value.trim());
+    });
+    main.querySelector('#scan-manage-local-btn').addEventListener('click', () => {
+      stopWebcam();
+      state.invSubTab = 'localcodes';
+      navigate('inv');
     });
 
     // Webcam scanner wiring
@@ -2063,14 +2495,28 @@
               </div>
             </div>
           ` : `
-            <div class="banner banner-ok">Matched via openFDA NDC Directory</div>
-            <div class="item-title" style="font-size:20px; margin-bottom:6px">${esc(d.brand_name || d.generic_name)}</div>
+            <div class="banner banner-ok">
+              ${d.lookupSource === 'local_code'
+                ? '🏷️ Matched from Local QR / Barcode Registry (Offline)'
+                : (d.lookupSource === 'local_inventory'
+                  ? '📦 Matched from Local Inventory (Offline)'
+                  : '✓ Matched via openFDA NDC Directory')}
+            </div>
+            <div class="item-title" style="font-size:20px; margin-bottom:6px">${esc(d.brand_name || d.generic_name || d.ndc)}</div>
             <div class="item-sub"><strong>Generic:</strong> ${esc(d.generic_name || '—')}</div>
             <div class="item-sub"><strong>Strength:</strong> ${esc(d.strength || '—')}</div>
             <div class="item-sub"><strong>Dosage Form:</strong> ${esc(d.dosage_form || '—')} ${d.route ? `· ${esc(d.route)}` : ''}</div>
             <div class="item-sub"><strong>Labeler:</strong> ${esc(d.labeler || '—')}</div>
             ${d.package_description ? `<div class="item-sub"><strong>Package:</strong> ${esc(d.package_description)}</div>` : ''}
-            <div class="item-sub mono" style="margin-top:8px">NDC: ${esc(d.ndc)} · Barcode: ${esc(d.barcode || '—')}</div>
+            <div class="item-sub mono" style="margin-top:8px">NDC: ${esc(d.ndc)} · Code: ${esc(d.barcode || '—')}</div>
+            ${d.linkedMed ? `
+              <div class="banner" style="margin-top:12px; margin-bottom:0">
+                Linked in-stock lot: <strong>${d.linkedMed.quantity} ${esc(d.linkedMed.stock_unit)}</strong> available (Lot ${esc(d.linkedMed.lot_number || 'N/A')}).
+                <div style="margin-top:8px">
+                  <button class="btn btn-primary btn-sm" id="scan-quick-checkout-btn">Check Out This Lot →</button>
+                </div>
+              </div>
+            ` : ''}
           `}
         </div>
 
@@ -2101,9 +2547,15 @@
             <input type="text" class="input" id="form-loc" value="${esc(f.location)}" placeholder="e.g. Cabinet A / Shelf 2" />
           </div>
           <div class="field">
-            <label class="label" for="form-notes">Notes</label>
+            <label class="label" for="form-notes">Notes (No PHI / PII)</label>
             <textarea class="textarea" id="form-notes" placeholder="Storage handling or receiving notes...">${esc(f.notes)}</textarea>
           </div>
+          ${d.manual ? `
+            <label class="checkbox-row">
+              <input type="checkbox" id="form-save-local-code" checked />
+              <span>Also save Barcode / QR Code in Local Code Registry (offline lookup)</span>
+            </label>
+          ` : ''}
           <div class="btn-row" style="margin-top:16px">
             <button class="btn btn-primary" style="flex:1" id="scan-save-btn">Save to Inventory</button>
             <button class="btn btn-outline" id="scan-reset-btn">Cancel</button>
@@ -2121,6 +2573,17 @@
 
     main.querySelector('#scan-form-cancel').addEventListener('click', cancelFn);
     main.querySelector('#scan-reset-btn').addEventListener('click', cancelFn);
+
+    const quickCoBtn = main.querySelector('#scan-quick-checkout-btn');
+    if (quickCoBtn && d.linkedMed) {
+      quickCoBtn.addEventListener('click', () => {
+        state.coSelectedMed = d.linkedMed;
+        state.coSearch = d.linkedMed.brand_name || d.linkedMed.ndc || '';
+        state.scanMode = 'lookup';
+        state.scanDrug = null;
+        navigate('checkout');
+      });
+    }
 
     main.querySelector('#scan-save-btn').addEventListener('click', async () => {
       const payload = {
@@ -2148,7 +2611,29 @@
       }
 
       try {
-        await api.meds.add(payload);
+        const savedMed = await api.meds.add(payload);
+        const saveLocalCb = main.querySelector('#form-save-local-code');
+        const customCode = (payload.barcode || '').trim();
+        if (d.manual && saveLocalCb && saveLocalCb.checked && customCode) {
+          await api.codes.save({
+            code_value: customCode,
+            code_type: /^[0-9A-Za-z-]+$/.test(customCode) && customCode.length <= 24 ? 'barcode' : 'qr',
+            label: payload.brand_name || payload.generic_name || customCode,
+            medication_id: savedMed.id,
+            brand_name: payload.brand_name,
+            generic_name: payload.generic_name,
+            ndc: payload.ndc,
+            strength: payload.strength,
+            dosage_form: payload.dosage_form,
+            route: payload.route,
+            labeler: payload.labeler,
+            stock_unit: payload.stock_unit,
+            lot_number: payload.lot_number,
+            expiry_date: payload.expiry_date,
+            location: payload.location,
+            notes: payload.notes,
+          });
+        }
         showToast(`${payload.brand_name || payload.generic_name || payload.ndc} added to inventory.`, 'ok');
         state.scanMode = 'lookup';
         state.scanDrug = null;

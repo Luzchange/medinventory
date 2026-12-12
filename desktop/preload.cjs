@@ -26,6 +26,12 @@ contextBridge.exposeInMainWorld('medInventory', {
     findByBarcode: (code) => invoke('meds:findByBarcode', code),
     lookupBarcode: (rawCode) => invoke('meds:lookupBarcode', rawCode),
   },
+  codes: {
+    list: (search = '') => invoke('codes:list', search),
+    find: (codeValue) => invoke('codes:find', codeValue),
+    save: (payload) => invoke('codes:save', payload),
+    delete: (id) => invoke('codes:delete', id),
+  },
   ledger: {
     dashboard: (options = {}) => invoke('ledger:dashboard', options),
     checkout: (payload) => invoke('ledger:checkout', payload),

@@ -176,6 +176,58 @@ async function run() {
   svc.writeCsvFile(csvOutPath, balCsv.content);
   assert.ok(fs.existsSync(csvOutPath), 'CSV written to disk');
 
+  // 5b. Locally Developed QR Codes & Custom Barcodes (100% Offline Registry)
+  const qrSaved = await svc.saveLocalCode({
+    code_value: 'JMAS-TRAUMA-KIT-01',
+    code_type: 'qr',
+    label: 'Trauma Kit #1 — Amoxicillin 500mg',
+    medication_id: med1.id,
+    notes: '=HYPERLINK("bad") custom local note',
+  });
+  assert.ok(qrSaved.id > 0 && qrSaved.updated === false, 'Local QR code inserted');
+
+  const barSaved = await svc.saveLocalCode({
+    code_value: 'JMAS-BAR-8821',
+    code_type: 'barcode',
+    label: 'Field Salbutamol Inhaler',
+    brand_name: 'Albuterol',
+    strength: '90 mcg',
+    stock_unit: 'inhalers',
+    lot_number: 'LOT-FIELD-9',
+    location: 'Bag 2',
+  });
+  assert.ok(barSaved.id > 0, 'Standalone custom barcode inserted');
+
+  // Offline-first lookup resolves locally developed QR code without touching network
+  const qrLookup = await svc.lookupBarcode('JMAS-TRAUMA-KIT-01');
+  assert.equal(qrLookup.found, true, 'Local QR code must be found offline');
+  assert.equal(qrLookup.source, 'local_code', 'Source must be local_code');
+  assert.equal(qrLookup.drug.brand_name, 'Amoxicillin', 'Linked medication metadata inherited');
+  assert.equal(qrLookup.existing.id, med1.id, 'Linked in-stock medication returned');
+
+  // Searching medications by local QR code matches linked medication directly
+  const medSearchByQr = await svc.listMedications('JMAS-TRAUMA-KIT-01');
+  assert.equal(medSearchByQr.length, 1, 'Scanning local QR in stock/checkout search finds linked medication');
+  assert.equal(medSearchByQr[0].id, med1.id);
+  assert.equal(medSearchByQr[0].local_code_count, 1);
+
+  // Upsert update on existing local code
+  const qrUpdated = await svc.saveLocalCode({
+    code_value: 'JMAS-TRAUMA-KIT-01',
+    code_type: 'qr',
+    label: 'Trauma Kit #1 — Updated',
+    medication_id: med1.id,
+    notes: '=HYPERLINK("bad") custom local note',
+  });
+  assert.equal(qrUpdated.updated, true, 'Duplicate code_value updates cleanly');
+
+  // Local Codes CSV export + formula escaping
+  const lcCsv = await svc.buildCsvReport('local_codes');
+  assert.ok(lcCsv.content.startsWith('\uFEFF'), 'Local codes CSV has BOM');
+  assert.equal(lcCsv.rowCount, 2, '2 local codes exported');
+  assert.ok(lcCsv.content.includes("'=HYPERLINK("), 'Local codes CSV neutralizes formulas');
+  console.log('[PASS] Locally developed QR/barcode storage, offline lookup, linked search, upsert, and CSV export verified.');
+
   // 6. Database persistence across close & reopen + Backup
   const backupPath = path.join(tmpDir, 'backup.db');
   const backupRes = await svc.backupDatabase(backupPath);
@@ -189,8 +241,12 @@ async function run() {
   assert.equal(reopenedDash.current.quarantined, 7, 'Persisted quarantine stock survived reopen');
   const reopenedEvents = await svc.listEvents({ limit: 50 });
   assert.ok(reopenedEvents.length >= 7, 'Persisted audit ledger survived reopen');
+  const reopenedCodes = await svc.listLocalCodes('');
+  assert.equal(reopenedCodes.length, 2, 'Persisted local QR codes & barcodes survived reopen');
+  await svc.deleteLocalCode(barSaved.id);
+  assert.equal((await svc.listLocalCodes('')).length, 1, 'Deleted local code cleanly');
   await svc.close();
-  console.log('[PASS] Disk persistence across reopen and database backup verified.');
+  console.log('[PASS] Disk persistence across reopen (including local QR/barcodes) and database backup verified.');
 
   // 7. NDC Parser check
   assert.equal(extractNdcDigits('300023227301'), '0002322730');

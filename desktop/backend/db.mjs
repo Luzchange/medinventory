@@ -145,6 +145,32 @@ const SCHEMA_SQL = `
   );
   CREATE INDEX IF NOT EXISTS idx_quarantine_med ON quarantine_stock(medication_id);
   CREATE INDEX IF NOT EXISTS idx_quarantine_status ON quarantine_stock(status);
+
+  -- Locally Developed QR Codes & Custom Barcodes Registry (100% offline)
+  CREATE TABLE IF NOT EXISTS local_codes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code_value TEXT UNIQUE NOT NULL,
+    code_type TEXT NOT NULL DEFAULT 'qr',
+    label TEXT,
+    medication_id INTEGER,
+    brand_name TEXT,
+    generic_name TEXT,
+    ndc TEXT,
+    strength TEXT,
+    dosage_form TEXT,
+    route TEXT,
+    labeler TEXT,
+    stock_unit TEXT NOT NULL DEFAULT 'tablets',
+    lot_number TEXT,
+    expiry_date TEXT,
+    location TEXT,
+    notes TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (medication_id) REFERENCES medications(id) ON DELETE SET NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_local_codes_val ON local_codes(code_value);
+  CREATE INDEX IF NOT EXISTS idx_local_codes_med ON local_codes(medication_id);
 `;
 
 export async function createDesktopDb(dbFilePath = ':memory:') {
@@ -397,7 +423,12 @@ export async function listMedications(db, search = '') {
               SELECT SUM(q.quantity)
               FROM quarantine_stock q
               WHERE q.medication_id = m.id AND q.status = 'quarantined' AND q.quantity > 0
-            ), 0) AS quarantined_quantity
+            ), 0) AS quarantined_quantity,
+            (
+              SELECT COUNT(*)
+              FROM local_codes lc
+              WHERE lc.medication_id = m.id
+            ) AS local_code_count
      FROM medications m
      WHERE COALESCE(m.brand_name, '') LIKE ?
         OR COALESCE(m.generic_name, '') LIKE ?
@@ -405,8 +436,13 @@ export async function listMedications(db, search = '') {
         OR COALESCE(m.lot_number, '') LIKE ?
         OR COALESCE(m.location, '') LIKE ?
         OR COALESCE(m.barcode, '') LIKE ?
+        OR EXISTS (
+          SELECT 1 FROM local_codes lc
+          WHERE lc.medication_id = m.id
+            AND (lc.code_value LIKE ? OR COALESCE(lc.label, '') LIKE ?)
+        )
      ORDER BY CASE WHEN COALESCE(m.expiry_date, '') = '' THEN 1 ELSE 0 END, m.expiry_date ASC, m.brand_name ASC`,
-    [q, q, q, q, q, q]
+    [q, q, q, q, q, q, q, q]
   );
 }
 
@@ -417,4 +453,112 @@ export async function findByNdc(db, ndc) {
 export async function findByBarcode(db, barcode) {
   const code = String(barcode || '').trim();
   return db.getAllAsync('SELECT * FROM medications WHERE barcode=? OR ndc=? ORDER BY id DESC', [code, code]);
+}
+
+// ---------------- Local QR Codes & Custom Barcodes ----------------
+export async function upsertLocalCode(db, payload) {
+  const codeValue = String(payload.code_value || '').trim();
+  if (!codeValue) throw new Error('QR code or barcode value is required.');
+
+  const codeType = ['qr', 'barcode', 'datamatrix'].includes(payload.code_type) ? payload.code_type : 'qr';
+  const medId = payload.medication_id ? Number(payload.medication_id) : null;
+  let linkedMed = null;
+  if (medId) {
+    linkedMed = await db.getFirstAsync('SELECT * FROM medications WHERE id = ?', [medId]);
+  }
+
+  const brand = String(payload.brand_name ?? (linkedMed ? linkedMed.brand_name : '')).trim();
+  const generic = String(payload.generic_name ?? (linkedMed ? linkedMed.generic_name : '')).trim();
+  const ndc = String(payload.ndc ?? (linkedMed ? linkedMed.ndc : '')).trim();
+  const strength = String(payload.strength ?? (linkedMed ? linkedMed.strength : '')).trim();
+  const dosageForm = String(payload.dosage_form ?? (linkedMed ? linkedMed.dosage_form : '')).trim();
+  const route = String(payload.route ?? (linkedMed ? linkedMed.route : '')).trim();
+  const labeler = String(payload.labeler ?? (linkedMed ? linkedMed.labeler : '')).trim();
+  const stockUnit =
+    String(payload.stock_unit || (linkedMed ? linkedMed.stock_unit : '')).trim() ||
+    inferStockUnit(dosageForm, '');
+  const lotNumber = String(payload.lot_number ?? (linkedMed ? linkedMed.lot_number : '')).trim();
+  const expiryDate = String(payload.expiry_date ?? (linkedMed ? linkedMed.expiry_date : '')).trim();
+  const location = String(payload.location ?? (linkedMed ? linkedMed.location : '')).trim();
+  const label = String(payload.label || brand || generic || codeValue).trim();
+  const notes = String(payload.notes || '').trim();
+
+  const existing = payload.id
+    ? await db.getFirstAsync('SELECT id FROM local_codes WHERE id = ?', [Number(payload.id)])
+    : await db.getFirstAsync('SELECT id FROM local_codes WHERE code_value = ?', [codeValue]);
+
+  if (existing) {
+    await db.runAsync(
+      `UPDATE local_codes
+       SET code_value=?, code_type=?, label=?, medication_id=?, brand_name=?, generic_name=?, ndc=?,
+           strength=?, dosage_form=?, route=?, labeler=?, stock_unit=?, lot_number=?, expiry_date=?,
+           location=?, notes=?, updated_at=datetime('now')
+       WHERE id=?`,
+      [
+        codeValue, codeType, label, medId, brand, generic, ndc,
+        strength, dosageForm, route, labeler, stockUnit, lotNumber, expiryDate,
+        location, notes, existing.id,
+      ]
+    );
+    return { id: existing.id, updated: true, code_value: codeValue };
+  }
+
+  const r = await db.runAsync(
+    `INSERT INTO local_codes (
+       code_value, code_type, label, medication_id, brand_name, generic_name, ndc,
+       strength, dosage_form, route, labeler, stock_unit, lot_number, expiry_date,
+       location, notes
+     ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [
+      codeValue, codeType, label, medId, brand, generic, ndc,
+      strength, dosageForm, route, labeler, stockUnit, lotNumber, expiryDate,
+      location, notes,
+    ]
+  );
+  return { id: r.lastInsertRowId, updated: false, code_value: codeValue };
+}
+
+export async function findLocalCode(db, codeValue) {
+  const code = String(codeValue || '').trim();
+  if (!code) return null;
+  return db.getFirstAsync(
+    `SELECT lc.*,
+            m.quantity AS linked_quantity,
+            m.brand_name AS linked_brand_name,
+            m.generic_name AS linked_generic_name,
+            m.stock_unit AS linked_stock_unit,
+            m.lot_number AS linked_lot_number,
+            m.location AS linked_location,
+            m.expiry_date AS linked_expiry_date
+     FROM local_codes lc
+     LEFT JOIN medications m ON lc.medication_id = m.id
+     WHERE lc.code_value = ?`,
+    [code]
+  );
+}
+
+export async function listLocalCodes(db, search = '') {
+  const q = `%${String(search || '').trim()}%`;
+  return db.getAllAsync(
+    `SELECT lc.*,
+            m.quantity AS linked_quantity,
+            m.brand_name AS linked_brand_name,
+            m.generic_name AS linked_generic_name,
+            m.stock_unit AS linked_stock_unit
+     FROM local_codes lc
+     LEFT JOIN medications m ON lc.medication_id = m.id
+     WHERE COALESCE(lc.code_value, '') LIKE ?
+        OR COALESCE(lc.label, '') LIKE ?
+        OR COALESCE(lc.brand_name, '') LIKE ?
+        OR COALESCE(lc.generic_name, '') LIKE ?
+        OR COALESCE(lc.ndc, '') LIKE ?
+        OR COALESCE(lc.lot_number, '') LIKE ?
+        OR COALESCE(lc.location, '') LIKE ?
+     ORDER BY lc.updated_at DESC, lc.id DESC`,
+    [q, q, q, q, q, q, q]
+  );
+}
+
+export async function deleteLocalCode(db, id) {
+  await db.runAsync('DELETE FROM local_codes WHERE id = ?', [Number(id)]);
 }

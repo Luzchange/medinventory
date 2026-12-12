@@ -357,6 +357,11 @@ function registerIpcHandlers() {
   ipcMain.handle('meds:findByBarcode', wrapIpc((code) => service.findByBarcode(code)));
   ipcMain.handle('meds:lookupBarcode', wrapIpc((rawCode) => service.lookupBarcode(rawCode)));
 
+  ipcMain.handle('codes:list', wrapIpc((search) => service.listLocalCodes(search)));
+  ipcMain.handle('codes:find', wrapIpc((codeValue) => service.findLocalCode(codeValue)));
+  ipcMain.handle('codes:save', wrapIpc((payload) => service.saveLocalCode(payload)));
+  ipcMain.handle('codes:delete', wrapIpc((id) => service.deleteLocalCode(id)));
+
   ipcMain.handle('ledger:dashboard', wrapIpc((options) => service.getDashboard(options)));
   ipcMain.handle('ledger:checkout', wrapIpc((payload) => service.processCheckout(payload)));
   ipcMain.handle('ledger:return', wrapIpc((payload) => service.processReturn(payload)));
