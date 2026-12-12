@@ -148,20 +148,11 @@ function buildAppMenu() {
       label: 'Help',
       submenu: [
         {
-          label: 'About MedInventory',
+          label: 'About Developer & Compliance',
           click: () => {
-            const info = service ? service.getAppInfo() : { dbFilePath: 'N/A', version: '1.0.0' };
-            dialog.showMessageBox(mainWindow, {
-              type: 'info',
-              title: 'About MedInventory',
-              message: `MedInventory Desktop v${info.version}`,
-              detail:
-                'Clinical Drug Inventory & Chain of Custody Ledger for Windows.\n\n' +
-                `Local Database: ${info.dbFilePath}\n\n` +
-                'DISCLAIMER — NO HIPAA / PHI OR PII:\n' +
-                'MedInventory is NOT HIPAA-compliant software. Do NOT enter or store Protected Health Information (PHI), patient names, medical record numbers, or Personally Identifiable Information (PII) in any field, note, or export.\n\n' +
-                'openFDA data is informational only and is not a substitute for clinical or pharmacy verification.',
-            });
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('menu:about');
+            }
           },
         },
       ],

@@ -116,33 +116,42 @@
     }, 4500);
   }
 
-  // ---------------- Disclaimer Modal ----------------
-  function openDisclaimerModal(requireAck = false) {
+  // ---------------- About Developer Modal ----------------
+  function openAboutDeveloperModal() {
+    const dbPath = (state.appInfo && state.appInfo.dbFilePath) || 'Local SQLite';
+    const version = (state.appInfo && state.appInfo.version) || '1.0.0';
     openModal({
-      title: '⚠️ Compliance Disclaimer — No HIPAA / PHI or PII',
-      dismissible: !requireAck,
+      title: 'About Developer',
+      dismissible: true,
       bodyHtml: `
-        <div class="banner banner-danger" style="margin-bottom:12px">
-          <strong>NOT HIPAA-COMPLIANT SOFTWARE.</strong> MedInventory is a standalone local medication inventory and chain-of-custody tracker only.
+        <div class="about-hero">
+          <img src="../assets/icon.png" alt="JMAS MedInv" class="about-logo" />
+          <div>
+            <div class="item-title" style="font-size:18px">MedInventory (JMAS MedInv)</div>
+            <div class="item-sub">Clinical Drug Inventory &amp; Chain of Custody · v${esc(version)}</div>
+            <div class="about-dev-badge">Developed by Guru</div>
+          </div>
         </div>
-        <p style="margin:0 0 10px">By using this application, you agree <strong>NOT</strong> to enter, record, scan, or export any:</p>
-        <ul style="margin:0 0 12px; padding-left:20px; display:flex; flex-direction:column; gap:6px">
-          <li><strong>Protected Health Information (PHI / HIPAA data):</strong> patient names, dates of birth, medical record numbers (MRNs), diagnoses, prescriptions linked to individuals, or treatment records.</li>
-          <li><strong>Personally Identifiable Information (PII):</strong> Social Security numbers, home addresses, personal phone numbers, email addresses, or government ID numbers.</li>
-        </ul>
-        <p class="item-sub" style="margin:0">
-          Use generic unit, team, or location labels only (e.g., <em>"ICU Night Team"</em>, <em>"Bed 4 Trauma"</em>, <em>"Cabinet A"</em>).
-          openFDA lookup data is informational only and is not a substitute for clinical or pharmacy verification.
+
+        <div class="banner banner-warn" style="margin-bottom:12px">
+          <strong>⚠️ DISCLAIMER — NO HIPAA / PHI OR PII:</strong>
+          Do not enter or store patient names, medical record numbers, Protected Health Information (PHI), or Personally Identifiable Information (PII) in MedInventory.
+        </div>
+
+        <p style="margin:0 0 8px; font-size:13px">
+          MedInventory is a standalone on-device medication inventory and chain-of-custody tracker. It is <strong>not</strong> HIPAA-compliant software.
         </p>
+        <ul style="margin:0 0 12px; padding-left:20px; display:flex; flex-direction:column; gap:5px; font-size:12.5px; color:var(--mute)">
+          <li>Use generic unit, team, or location labels only (e.g., <em>"ICU Night Team"</em>, <em>"Bed 4 Trauma"</em>, <em>"Cabinet A"</em>).</li>
+          <li>openFDA lookup data is informational only and is not a substitute for clinical or pharmacy verification.</li>
+          <li>Local SQLite database: <span class="mono">${esc(dbPath)}</span></li>
+        </ul>
       `,
       buttons: [
         {
-          label: requireAck ? 'I Acknowledge & Understand' : 'Close',
-          id: 'modal-ack-disclaimer',
+          label: 'Close',
+          id: 'modal-close-about',
           cls: 'btn-primary',
-          onClick: () => {
-            localStorage.setItem('medinv_disclaimer_ack_v1', 'true');
-          },
         },
       ],
     });
@@ -2074,12 +2083,14 @@
 
     document.getElementById('btn-backup-db').addEventListener('click', runBackupDb);
     document.getElementById('btn-db-location').addEventListener('click', () => api.app.openDataFolder());
-    document.getElementById('btn-view-disclaimer').addEventListener('click', () => openDisclaimerModal(false));
+    document.getElementById('btn-about-developer').addEventListener('click', openAboutDeveloperModal);
+    document.getElementById('btn-sidebar-about').addEventListener('click', openAboutDeveloperModal);
 
     // Wire native Windows menu shortcuts
     api.onMenuNavigate((tab) => navigate(tab));
     api.onMenuExport((type) => runCsvExport(type));
     api.onMenuBackup(() => runBackupDb());
+    if (api.onMenuAbout) api.onMenuAbout(() => openAboutDeveloperModal());
 
     // Keep Toughpad / USB keyboard-wedge barcode scanners capturing reliably on Scan tab
     window.addEventListener('keydown', (e) => {
@@ -2102,10 +2113,6 @@
     } catch {}
 
     await navigate('dash');
-
-    if (localStorage.getItem('medinv_disclaimer_ack_v1') !== 'true') {
-      openDisclaimerModal(true);
-    }
   }
 
   init();

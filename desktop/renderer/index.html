@@ -24,18 +24,10 @@
           <span id="db-path-label">Local SQLite</span>
         </button>
         <button id="btn-backup-db" class="header-btn" title="Save a backup copy of the SQLite database">Backup DB</button>
+        <button id="btn-about-developer" class="header-btn" title="About Developer & Compliance Disclaimer">About</button>
         <button id="btn-global-refresh" class="header-btn" title="Refresh live balances">↻ Refresh</button>
       </div>
     </header>
-
-    <!-- Persistent Compliance Disclaimer Strip -->
-    <div class="disclaimer-bar" id="disclaimer-bar" role="note" aria-label="HIPAA and PII Compliance Disclaimer">
-      <span class="disclaimer-text">
-        <strong>⚠️ DISCLAIMER — NO HIPAA / PHI OR PII:</strong>
-        Do not enter or store patient names, medical record numbers, Protected Health Information (PHI), or Personally Identifiable Information (PII) in MedInventory.
-      </span>
-      <button id="btn-view-disclaimer" class="disclaimer-link" type="button">Full Notice</button>
-    </div>
 
     <!-- Main Body: Sidebar + Active Screen -->
     <div class="workspace">
@@ -79,10 +71,10 @@
           </button>
         </nav>
 
-        <div class="sidebar-footer">
-          <div class="footer-note">⚠️ No HIPAA / PHI or PII</div>
-          <div class="footer-sub">Not HIPAA-compliant. Local inventory only — never enter patient or personal data. openFDA data is informational only.</div>
-        </div>
+        <button type="button" class="sidebar-footer sidebar-footer-btn" id="btn-sidebar-about" title="View About Developer & Compliance Disclaimer">
+          <div class="footer-note">About Developer</div>
+          <div class="footer-sub">Developed by Guru · Compliance Notice</div>
+        </button>
       </aside>
 
       <main class="main-content" id="main-content">

@@ -53,4 +53,9 @@ contextBridge.exposeInMainWorld('medInventory', {
     ipcRenderer.on('menu:backup', listener);
     return () => ipcRenderer.removeListener('menu:backup', listener);
   },
+  onMenuAbout: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on('menu:about', listener);
+    return () => ipcRenderer.removeListener('menu:about', listener);
+  },
 });

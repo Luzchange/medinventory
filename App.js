@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Image } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Image, Modal, ScrollView } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import ScannerScreen from './src/screens/ScannerScreen';
@@ -15,6 +15,7 @@ export default function App() {
   const [tab, setTab] = useState('dash'); // 'dash', 'inv', 'checkout', 'return', 'outstanding', 'history', 'scan'
   const [selectedCheckoutForReturn, setSelectedCheckoutForReturn] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [showAbout, setShowAbout] = useState(false);
 
   const triggerRefresh = () => setRefreshKey(k => k + 1);
 
@@ -32,20 +33,16 @@ export default function App() {
         <View style={s.header}>
           <View style={s.headerBrandRow}>
             <Image source={require('./assets/icon.png')} style={s.headerLogo} />
-            <View>
+            <View style={{ flex: 1 }}>
               <Text style={s.h}>MedInventory</Text>
               <View style={s.headerSubRow}>
                 <Text style={s.headerSubtitle}>Clinical Drug Inventory & Chain of Custody</Text>
               </View>
             </View>
+            <TouchableOpacity style={s.aboutBtn} onPress={() => setShowAbout(true)}>
+              <Text style={s.aboutBtnT}>About</Text>
+            </TouchableOpacity>
           </View>
-        </View>
-
-        {/* Compliance Disclaimer Strip */}
-        <View style={s.disclaimerBar}>
-          <Text style={s.disclaimerText}>
-            ⚠️ NO HIPAA / PHI OR PII — Local inventory only. Do not enter patient names, medical record numbers, or personal data.
-          </Text>
         </View>
 
         {/* Screen View */}
@@ -140,6 +137,33 @@ export default function App() {
             })}
           </View>
         </View>
+        {/* About Developer Modal */}
+        <Modal visible={showAbout} transparent animationType="fade" onRequestClose={() => setShowAbout(false)}>
+          <View style={s.modalOverlay}>
+            <View style={s.modalCard}>
+              <ScrollView>
+                <View style={s.aboutHero}>
+                  <Image source={require('./assets/icon.png')} style={s.aboutLogo} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.aboutTitle}>About Developer</Text>
+                    <Text style={s.aboutDev}>Developed by Guru</Text>
+                  </View>
+                </View>
+                <View style={s.disclaimerBox}>
+                  <Text style={s.disclaimerBoxText}>
+                    ⚠️ DISCLAIMER — NO HIPAA / PHI OR PII: Do not enter or store patient names, medical record numbers, Protected Health Information (PHI), or Personally Identifiable Information (PII) in MedInventory.
+                  </Text>
+                </View>
+                <Text style={s.aboutNote}>
+                  MedInventory is a local medication inventory and chain-of-custody tracker only. openFDA data is informational and not a substitute for clinical or pharmacy verification.
+                </Text>
+              </ScrollView>
+              <TouchableOpacity style={s.aboutCloseBtn} onPress={() => setShowAbout(false)}>
+                <Text style={s.aboutCloseBtnT}>Close</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
       </SafeAreaView>
     </SafeAreaProvider>
   );
@@ -152,19 +176,45 @@ const s = StyleSheet.create({
   h: { color: '#fff', fontSize: 19, fontWeight: '800', letterSpacing: 0.3 },
   headerSubRow: { flexDirection: 'row', alignItems: 'center', marginTop: 2 },
   headerSubtitle: { color: '#EBF8FA', fontSize: 11, fontWeight: '500' },
-  disclaimerBar: {
+  aboutBtn: {
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.3)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 7,
+  },
+  aboutBtnT: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15,23,42,0.55)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    padding: 18,
+    width: '100%',
+    maxWidth: 420,
+  },
+  aboutHero: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14 },
+  aboutLogo: { width: 52, height: 52, borderRadius: 10 },
+  aboutTitle: { fontSize: 18, fontWeight: '800', color: c.text },
+  aboutDev: { fontSize: 13, fontWeight: '700', color: c.primary, marginTop: 2 },
+  disclaimerBox: {
     backgroundColor: '#FEF3C7',
-    borderBottomWidth: 1,
-    borderBottomColor: '#F59E0B',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    borderLeftWidth: 4,
+    borderLeftColor: '#E67E22',
+    borderRadius: 8,
+    padding: 12,
+    marginBottom: 12,
   },
-  disclaimerText: {
-    color: '#78350F',
-    fontSize: 11,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
+  disclaimerBoxText: { color: '#78350F', fontSize: 12.5, fontWeight: '600', lineHeight: 18 },
+  aboutNote: { color: c.mute, fontSize: 12, lineHeight: 17, marginBottom: 14 },
+  aboutCloseBtn: { backgroundColor: c.primary, paddingVertical: 11, borderRadius: 9, alignItems: 'center' },
+  aboutCloseBtnT: { color: '#fff', fontWeight: '700', fontSize: 14 },
   floatingContainer: {
     paddingHorizontal: 12,
     paddingBottom: 10,

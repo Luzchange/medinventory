@@ -200,30 +200,27 @@ async function main() {
     session = await launchExe(exePath, dbPath, userDataDir);
     const { cdp } = session;
 
-    // 1. Verify persistent No HIPAA / PHI / PII banner & first-launch acknowledgment modal
-    const bannerText = await cdp.text('#disclaimer-bar');
-    assert.ok(bannerText.includes('NO HIPAA / PHI OR PII'), 'Persistent disclaimer banner must clearly state NO HIPAA / PHI OR PII');
-    await cdp.waitFor('#modal-ack-disclaimer', 8000);
-    const modalText = await cdp.text('#modal-dialog');
-    assert.ok(modalText.includes('NOT HIPAA-COMPLIANT SOFTWARE') && modalText.includes('PII'), 'First-launch disclaimer modal must display full HIPAA/PII notice');
-    if (screenshotDir) await cdp.screenshot(path.join(screenshotDir, 'exe-00-disclaimer.png'));
-    await cdp.click('#modal-ack-disclaimer');
-    await sleep(200);
-    const modalClosed = await cdp.eval(`return document.getElementById('modal-backdrop').classList.contains('hidden');`);
-    assert.equal(modalClosed, true, 'Disclaimer modal must close after acknowledgment');
+    // 1. Verify no persistent disclaimer banner takes up main screen space, and About Developer modal holds attribution + disclaimer
+    const hasBanner = await cdp.eval(`return Boolean(document.getElementById('disclaimer-bar'));`);
+    assert.equal(hasBanner, false, 'Disclaimer banner should not take up space on main screen');
 
-    // Verify "Full Notice" button re-opens disclaimer on demand
-    await cdp.click('#btn-view-disclaimer');
-    await cdp.waitFor('#modal-ack-disclaimer');
-    await cdp.click('#modal-ack-disclaimer');
+    await cdp.click('#btn-about-developer');
+    await cdp.waitFor('#modal-close-about', 8000);
+    const modalText = await cdp.text('#modal-dialog');
+    assert.ok(modalText.includes('Developed by Guru'), 'About Developer modal must say Developed by Guru');
+    assert.ok(modalText.includes('DISCLAIMER — NO HIPAA / PHI OR PII'), 'About Developer modal must include the NO HIPAA / PHI OR PII disclaimer');
+    if (screenshotDir) await cdp.screenshot(path.join(screenshotDir, 'exe-00-about-developer.png'));
+    await cdp.click('#modal-close-about');
     await sleep(150);
+    const modalClosed = await cdp.eval(`return document.getElementById('modal-backdrop').classList.contains('hidden');`);
+    assert.equal(modalClosed, true, 'About Developer modal must close cleanly');
 
     // Verify initial Hub state & offline ZXing availability
     assert.equal(await cdp.text('#metric-available'), '0', 'Initial available must be 0');
     assert.equal(await cdp.text('#metric-outstanding'), '0', 'Initial outstanding must be 0');
     const hasZxing = await cdp.eval('return Boolean(window.ZXingBrowser && window.ZXingBrowser.BrowserMultiFormatReader);');
     assert.equal(hasZxing, true, 'Offline ZXing webcam barcode scanner library must be bundled inside exe');
-    console.log('[PASS] EXE launched cleanly, HIPAA/PII disclaimer banner & modal verified, offline ZXing ready.');
+    console.log('[PASS] EXE launched cleanly, About Developer ("Developed by Guru" + HIPAA/PII disclaimer) verified, offline ZXing ready.');
 
     // 2. Scan / Add Screen: add 3 medications manually
     await cdp.click('#nav-scan');
@@ -567,14 +564,12 @@ async function main() {
     assert.equal(cdp.exceptions.length, 0, `Uncaught JS exceptions: ${cdp.exceptions.join('; ')}`);
     assert.equal(cdp.consoleErrors.length, 0, `Console errors: ${cdp.consoleErrors.join('; ')}`);
 
-    // 9. Restart Persistence Verification (also verifies disclaimer stays acknowledged)
+    // 9. Restart Persistence Verification
     await stopExe(session.child, session.cdp);
     session = null;
 
     session = await launchExe(exePath, dbPath, userDataDir);
-    await sleep(300);
-    const modalStillHiddenOnRestart = await session.cdp.eval(`return document.getElementById('modal-backdrop').classList.contains('hidden');`);
-    assert.equal(modalStillHiddenOnRestart, true, 'Disclaimer modal should remain acknowledged across restarts');
+    await sleep(250);
     assert.equal(await session.cdp.text('#metric-available'), '94', 'Persisted Available = 94 after EXE restart');
     assert.equal(await session.cdp.text('#metric-quarantined'), '9', 'Persisted Quarantined = 9 after EXE restart');
     assert.equal(await session.cdp.text('#metric-outstanding'), '0', 'Persisted Outstanding = 0 after EXE restart');
