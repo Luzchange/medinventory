@@ -36,6 +36,13 @@ export default function App() {
           </View>
         </View>
 
+        {/* Compliance Disclaimer Strip */}
+        <View style={s.disclaimerBar}>
+          <Text style={s.disclaimerText}>
+            ⚠️ NO HIPAA / PHI OR PII — Local inventory only. Do not enter patient names, medical record numbers, or personal data.
+          </Text>
+        </View>
+
         {/* Screen View */}
         <View style={{ flex: 1 }}>
           {tab === 'dash' && (
@@ -138,6 +145,19 @@ const s = StyleSheet.create({
   h: { color: '#fff', fontSize: 19, fontWeight: '800', letterSpacing: 0.3 },
   headerSubRow: { flexDirection: 'row', alignItems: 'center', marginTop: 2 },
   headerSubtitle: { color: '#EBF8FA', fontSize: 11, fontWeight: '500' },
+  disclaimerBar: {
+    backgroundColor: '#FEF3C7',
+    borderBottomWidth: 1,
+    borderBottomColor: '#F59E0B',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  disclaimerText: {
+    color: '#78350F',
+    fontSize: 11,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
   floatingContainer: {
     paddingHorizontal: 12,
     paddingBottom: 10,

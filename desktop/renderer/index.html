@@ -28,6 +28,15 @@
       </div>
     </header>
 
+    <!-- Persistent Compliance Disclaimer Strip -->
+    <div class="disclaimer-bar" id="disclaimer-bar" role="note" aria-label="HIPAA and PII Compliance Disclaimer">
+      <span class="disclaimer-text">
+        <strong>⚠️ DISCLAIMER — NO HIPAA / PHI OR PII:</strong>
+        Do not enter or store patient names, medical record numbers, Protected Health Information (PHI), or Personally Identifiable Information (PII) in MedInventory.
+      </span>
+      <button id="btn-view-disclaimer" class="disclaimer-link" type="button">Full Notice</button>
+    </div>
+
     <!-- Main Body: Sidebar + Active Screen -->
     <div class="workspace">
       <aside class="sidebar" aria-label="Primary Navigation">
@@ -71,8 +80,8 @@
         </nav>
 
         <div class="sidebar-footer">
-          <div class="footer-note">On-device SQLite ledger</div>
-          <div class="footer-sub">Do not store patient identifiers. openFDA data is informational only.</div>
+          <div class="footer-note">⚠️ No HIPAA / PHI or PII</div>
+          <div class="footer-sub">Not HIPAA-compliant. Local inventory only — never enter patient or personal data. openFDA data is informational only.</div>
         </div>
       </aside>
 

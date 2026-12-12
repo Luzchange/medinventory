@@ -116,18 +116,52 @@
     }, 4500);
   }
 
+  // ---------------- Disclaimer Modal ----------------
+  function openDisclaimerModal(requireAck = false) {
+    openModal({
+      title: '⚠️ Compliance Disclaimer — No HIPAA / PHI or PII',
+      dismissible: !requireAck,
+      bodyHtml: `
+        <div class="banner banner-danger" style="margin-bottom:12px">
+          <strong>NOT HIPAA-COMPLIANT SOFTWARE.</strong> MedInventory is a standalone local medication inventory and chain-of-custody tracker only.
+        </div>
+        <p style="margin:0 0 10px">By using this application, you agree <strong>NOT</strong> to enter, record, scan, or export any:</p>
+        <ul style="margin:0 0 12px; padding-left:20px; display:flex; flex-direction:column; gap:6px">
+          <li><strong>Protected Health Information (PHI / HIPAA data):</strong> patient names, dates of birth, medical record numbers (MRNs), diagnoses, prescriptions linked to individuals, or treatment records.</li>
+          <li><strong>Personally Identifiable Information (PII):</strong> Social Security numbers, home addresses, personal phone numbers, email addresses, or government ID numbers.</li>
+        </ul>
+        <p class="item-sub" style="margin:0">
+          Use generic unit, team, or location labels only (e.g., <em>"ICU Night Team"</em>, <em>"Bed 4 Trauma"</em>, <em>"Cabinet A"</em>).
+          openFDA lookup data is informational only and is not a substitute for clinical or pharmacy verification.
+        </p>
+      `,
+      buttons: [
+        {
+          label: requireAck ? 'I Acknowledge & Understand' : 'Close',
+          id: 'modal-ack-disclaimer',
+          cls: 'btn-primary',
+          onClick: () => {
+            localStorage.setItem('medinv_disclaimer_ack_v1', 'true');
+          },
+        },
+      ],
+    });
+  }
+
   // ---------------- Modal ----------------
   let currentModalClose = null;
 
-  function openModal({ title, bodyHtml, buttons = [], onMount }) {
+  function openModal({ title, bodyHtml, buttons = [], onMount, dismissible = true }) {
     const backdrop = document.getElementById('modal-backdrop');
     const titleEl = document.getElementById('modal-title');
     const bodyEl = document.getElementById('modal-body');
     const footerEl = document.getElementById('modal-footer');
+    const closeX = document.getElementById('modal-close-x');
 
     titleEl.textContent = title;
     bodyEl.innerHTML = bodyHtml;
     footerEl.innerHTML = '';
+    closeX.classList.toggle('hidden', !dismissible);
 
     for (const b of buttons) {
       const btn = document.createElement('button');
@@ -152,7 +186,7 @@
 
     backdrop.classList.remove('hidden');
     if (onMount) onMount(bodyEl);
-    currentModalClose = closeModal;
+    currentModalClose = dismissible ? closeModal : null;
   }
 
   function closeModal() {
@@ -160,9 +194,11 @@
     currentModalClose = null;
   }
 
-  document.getElementById('modal-close-x').addEventListener('click', closeModal);
+  document.getElementById('modal-close-x').addEventListener('click', () => {
+    if (currentModalClose) currentModalClose();
+  });
   document.getElementById('modal-backdrop').addEventListener('click', (e) => {
-    if (e.target.id === 'modal-backdrop') closeModal();
+    if (e.target.id === 'modal-backdrop' && currentModalClose) currentModalClose();
   });
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && currentModalClose) closeModal();
@@ -470,8 +506,8 @@
             <input type="text" class="input" id="co-operator" value="${esc(state.operatorName)}" />
           </div>
           <div class="field">
-            <label class="label" for="co-notes">Notes</label>
-            <textarea class="textarea" id="co-notes" placeholder="Specific clinical procedure or shift details..."></textarea>
+            <label class="label" for="co-notes">Notes (No patient PHI / PII)</label>
+            <textarea class="textarea" id="co-notes" placeholder="Unit/shift details only — do not enter patient names, PHI, or PII..."></textarea>
           </div>
 
           <button class="btn btn-primary btn-lg" id="co-submit-btn">Confirm Check-Out</button>
@@ -789,9 +825,9 @@
 
           <div class="field">
             <label class="label" for="rec-reason">
-              Explanation / Clinical Reason ${state.recType === 'consumption' ? '(Optional)' : '*'}
+              Explanation / Clinical Reason ${state.recType === 'consumption' ? '(Optional)' : '*'} (No PHI / PII)
             </label>
-            <textarea class="textarea" id="rec-reason" placeholder="Reason for waste, damage, loss, or administration details..."></textarea>
+            <textarea class="textarea" id="rec-reason" placeholder="Reason for waste, damage, loss, or shift summary — do not enter patient names or PHI..."></textarea>
           </div>
 
           <button class="btn btn-danger btn-lg" id="rec-submit-btn">Commit Non-Returned Record</button>
@@ -2038,6 +2074,7 @@
 
     document.getElementById('btn-backup-db').addEventListener('click', runBackupDb);
     document.getElementById('btn-db-location').addEventListener('click', () => api.app.openDataFolder());
+    document.getElementById('btn-view-disclaimer').addEventListener('click', () => openDisclaimerModal(false));
 
     // Wire native Windows menu shortcuts
     api.onMenuNavigate((tab) => navigate(tab));
@@ -2065,6 +2102,10 @@
     } catch {}
 
     await navigate('dash');
+
+    if (localStorage.getItem('medinv_disclaimer_ack_v1') !== 'true') {
+      openDisclaimerModal(true);
+    }
   }
 
   init();

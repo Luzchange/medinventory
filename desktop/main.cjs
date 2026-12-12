@@ -158,7 +158,9 @@ function buildAppMenu() {
               detail:
                 'Clinical Drug Inventory & Chain of Custody Ledger for Windows.\n\n' +
                 `Local Database: ${info.dbFilePath}\n\n` +
-                'Notice: openFDA data is informational and not a substitute for clinical or pharmacy verification. Do not store patient identifiers.',
+                'DISCLAIMER — NO HIPAA / PHI OR PII:\n' +
+                'MedInventory is NOT HIPAA-compliant software. Do NOT enter or store Protected Health Information (PHI), patient names, medical record numbers, or Personally Identifiable Information (PII) in any field, note, or export.\n\n' +
+                'openFDA data is informational only and is not a substitute for clinical or pharmacy verification.',
             });
           },
         },
