@@ -22,7 +22,7 @@ Outputs:
 - `desktop/dist/MedInventory-1.0.0-Windows-Portable.exe` (single-file zero-install portable executable)
 - `desktop/dist/win-unpacked/MedInventory.exe` (unpacked fast-launch executable)
 
-Data is stored locally in `%APPDATA%\MedInventory\medinventory.db` (or pass `--db-path=<path>`). Run verification tests with `npm test` and `node tests/test_exe_e2e.mjs dist/win-unpacked/MedInventory.exe`.
+Data is stored strictly locally on the device in `%LOCALAPPDATA%\MedInventory\medinventory.db` by default (never roaming profiles), and can be changed anytime inside the app via the header storage chip, **About → Change Storage Folder…**, or **File → Change Local Storage Folder…** (or `--db-path=<path>`). Run verification tests with `npm test` and `node tests/test_exe_e2e.mjs dist/win-unpacked/MedInventory.exe`.
 
 ## Open in Google Antigravity
 Open this folder as a workspace, then ask the agent: "Run npm install and npx expo start, and verify the Scan and Inventory flows."

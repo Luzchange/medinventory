@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('medInventory', {
     openDataFolder: () => invoke('app:openDataFolder'),
     showInFolder: (filePath) => invoke('app:showInFolder', filePath),
     backupDb: (options) => invoke('app:backupDb', options),
+    changeDbFolder: (options) => invoke('app:changeDbFolder', options),
+    resetDbFolder: () => invoke('app:resetDbFolder'),
   },
   meds: {
     list: (search = '') => invoke('meds:list', search),
@@ -57,5 +59,10 @@ contextBridge.exposeInMainWorld('medInventory', {
     const listener = () => cb();
     ipcRenderer.on('menu:about', listener);
     return () => ipcRenderer.removeListener('menu:about', listener);
+  },
+  onMenuStorage: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on('menu:storage', listener);
+    return () => ipcRenderer.removeListener('menu:storage', listener);
   },
 });

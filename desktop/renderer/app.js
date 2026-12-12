@@ -116,6 +116,95 @@
     }, 4500);
   }
 
+  function updateDbHeaderChip() {
+    const dbPath = (state.appInfo && state.appInfo.dbFilePath) || 'Local SQLite';
+    const shortName = dbPath.split(/[\\/]/).slice(-2).join('\\');
+    const labelEl = document.getElementById('db-path-label');
+    const btnEl = document.getElementById('btn-db-location');
+    if (labelEl) labelEl.textContent = shortName || 'medinventory.db';
+    if (btnEl) btnEl.title = `Local SQLite DB: ${dbPath}\nClick to open or change storage folder`;
+  }
+
+  async function applyStorageSwitch(actionFn) {
+    try {
+      const res = await actionFn();
+      if (!res || res.canceled) return false;
+      state.appInfo = await api.app.info();
+      updateDbHeaderChip();
+      await renderActiveScreen();
+      await refreshBadges();
+      if (res.unchanged) {
+        showToast('Storage location is already set to that folder.', 'info');
+      } else if (res.openedExisting) {
+        showToast(`Switched to existing database in ${res.dbFilePath}`, 'ok');
+      } else {
+        showToast(`Copied database & switched to ${res.dbFilePath}`, 'ok');
+      }
+      return true;
+    } catch (err) {
+      showToast(`Storage change failed: ${err.message}`, 'error');
+      return false;
+    }
+  }
+
+  async function openStorageSettingsModal() {
+    try {
+      state.appInfo = await api.app.info();
+      updateDbHeaderChip();
+    } catch {}
+    const info = state.appInfo || {};
+    const dbPath = info.dbFilePath || 'Local SQLite';
+    const defDir = info.defaultDataDir || '%LOCALAPPDATA%\\MedInventory';
+    const isDefault = Boolean(info.isDefaultPath);
+    const isCliOverride = Boolean(info.isCliOverride);
+
+    openModal({
+      title: 'Local SQLite Storage Location',
+      dismissible: true,
+      bodyHtml: `
+        <div class="banner">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:4px">
+            <strong>Active Local Database</strong>
+            <span class="badge ${isDefault ? 'badge-ok' : 'badge-info'}">${isCliOverride ? 'CLI Override' : (isDefault ? 'Local AppData Default' : 'Custom Local Folder')}</span>
+          </div>
+          <div class="mono" style="word-break:break-all">${esc(dbPath)}</div>
+        </div>
+        <p class="item-sub" style="margin:0 0 12px">
+          Defaults strictly to this device's local Windows storage (<span class="mono">${esc(defDir)}</span>) so inventory never roams across network profiles.
+          When changing folders, your current database is copied automatically unless the destination already contains a <span class="mono">medinventory.db</span> file.
+        </p>
+        <div class="btn-row">
+          <button class="btn btn-outline" id="storage-open-folder" type="button">📂 Open Folder</button>
+          <button class="btn btn-primary" id="storage-change-folder" type="button" ${isCliOverride ? 'disabled' : ''}>Change Folder…</button>
+          ${!isDefault && !isCliOverride ? `<button class="btn btn-outline" id="storage-reset-default" type="button">Reset to Local Default</button>` : ''}
+        </div>
+      `,
+      onMount: (bodyEl) => {
+        bodyEl.querySelector('#storage-open-folder').addEventListener('click', () => api.app.openDataFolder());
+        const changeBtn = bodyEl.querySelector('#storage-change-folder');
+        changeBtn.addEventListener('click', async () => {
+          changeBtn.disabled = true;
+          const switched = await applyStorageSwitch(() => api.app.changeDbFolder({}));
+          changeBtn.disabled = false;
+          if (switched) closeModal();
+        });
+        const resetBtn = bodyEl.querySelector('#storage-reset-default');
+        if (resetBtn) {
+          resetBtn.addEventListener('click', async () => {
+            resetBtn.disabled = true;
+            const switched = await applyStorageSwitch(() => api.app.resetDbFolder());
+            resetBtn.disabled = false;
+            if (switched) closeModal();
+          });
+        }
+      },
+      buttons: [
+        { label: 'Backup DB', cls: 'btn-outline', onClick: async () => { await runBackupDb(); return false; } },
+        { label: 'Close', id: 'modal-close-storage', cls: 'btn-primary' },
+      ],
+    });
+  }
+
   // ---------------- About Developer Modal ----------------
   function openAboutDeveloperModal() {
     const dbPath = (state.appInfo && state.appInfo.dbFilePath) || 'Local SQLite';
@@ -144,10 +233,18 @@
         <ul style="margin:0 0 12px; padding-left:20px; display:flex; flex-direction:column; gap:5px; font-size:12.5px; color:var(--mute)">
           <li>Use generic unit, team, or location labels only (e.g., <em>"ICU Night Team"</em>, <em>"Bed 4 Trauma"</em>, <em>"Cabinet A"</em>).</li>
           <li>openFDA lookup data is informational only and is not a substitute for clinical or pharmacy verification.</li>
-          <li>Local SQLite database: <span class="mono">${esc(dbPath)}</span></li>
+          <li>Local SQLite database: <span class="mono" style="word-break:break-all">${esc(dbPath)}</span></li>
         </ul>
       `,
       buttons: [
+        {
+          label: 'Change Storage Folder…',
+          id: 'modal-about-storage',
+          cls: 'btn-outline',
+          onClick: () => {
+            setTimeout(() => openStorageSettingsModal(), 0);
+          },
+        },
         {
           label: 'Close',
           id: 'modal-close-about',
@@ -2082,7 +2179,7 @@
     });
 
     document.getElementById('btn-backup-db').addEventListener('click', runBackupDb);
-    document.getElementById('btn-db-location').addEventListener('click', () => api.app.openDataFolder());
+    document.getElementById('btn-db-location').addEventListener('click', openStorageSettingsModal);
     document.getElementById('btn-about-developer').addEventListener('click', openAboutDeveloperModal);
     document.getElementById('btn-sidebar-about').addEventListener('click', openAboutDeveloperModal);
 
@@ -2091,6 +2188,7 @@
     api.onMenuExport((type) => runCsvExport(type));
     api.onMenuBackup(() => runBackupDb());
     if (api.onMenuAbout) api.onMenuAbout(() => openAboutDeveloperModal());
+    if (api.onMenuStorage) api.onMenuStorage(() => openStorageSettingsModal());
 
     // Keep Toughpad / USB keyboard-wedge barcode scanners capturing reliably on Scan tab
     window.addEventListener('keydown', (e) => {
@@ -2106,10 +2204,7 @@
 
     try {
       state.appInfo = await api.app.info();
-      const dbPath = state.appInfo.dbFilePath || 'Local SQLite';
-      const shortName = dbPath.split(/[\\/]/).slice(-2).join('\\');
-      document.getElementById('db-path-label').textContent = shortName || 'medinventory.db';
-      document.getElementById('btn-db-location').title = `SQLite DB: ${dbPath}\nClick to open folder`;
+      updateDbHeaderChip();
     } catch {}
 
     await navigate('dash');

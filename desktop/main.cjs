@@ -1,12 +1,49 @@
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os');
 const { pathToFileURL } = require('node:url');
 const { app, BrowserWindow, ipcMain, dialog, shell, Menu, session, screen } = require('electron');
 
 let mainWindow = null;
 let service = null;
+let createServiceFn = null;
 
-function resolveDbPath() {
+function getDefaultLocalDataDir() {
+  if (process.platform === 'win32') {
+    const localBase = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    return path.join(localBase, 'MedInventory');
+  }
+  return app.getPath('userData');
+}
+
+function getStorageConfigPath() {
+  return path.join(getDefaultLocalDataDir(), 'storage-config.json');
+}
+
+function readStorageConfig() {
+  try {
+    const cfgPath = getStorageConfigPath();
+    if (fs.existsSync(cfgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+      if (parsed && typeof parsed.dbDir === 'string' && parsed.dbDir.trim()) {
+        return { dbDir: path.resolve(parsed.dbDir.trim()) };
+      }
+    }
+  } catch {}
+  return { dbDir: null };
+}
+
+function writeStorageConfig(dbDir) {
+  const cfgPath = getStorageConfigPath();
+  fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+  if (!dbDir) {
+    if (fs.existsSync(cfgPath)) fs.unlinkSync(cfgPath);
+    return;
+  }
+  fs.writeFileSync(cfgPath, JSON.stringify({ dbDir: path.resolve(dbDir) }, null, 2) + '\n', 'utf8');
+}
+
+function getCliOrEnvDbOverride() {
   for (const arg of process.argv) {
     if (arg.startsWith('--db-path=')) {
       return path.resolve(arg.slice('--db-path='.length));
@@ -15,7 +52,131 @@ function resolveDbPath() {
   if (process.env.MEDINVENTORY_DB_PATH) {
     return path.resolve(process.env.MEDINVENTORY_DB_PATH);
   }
-  return path.join(app.getPath('userData'), 'medinventory.db');
+  return null;
+}
+
+function resolveDbPath() {
+  const override = getCliOrEnvDbOverride();
+  if (override) return override;
+
+  const cfg = readStorageConfig();
+  if (cfg.dbDir) {
+    return path.join(cfg.dbDir, 'medinventory.db');
+  }
+
+  const defaultDir = getDefaultLocalDataDir();
+  const defaultDbPath = path.join(defaultDir, 'medinventory.db');
+
+  // One-time seamless migration if a legacy database exists in AppData\Roaming
+  if (!fs.existsSync(defaultDbPath)) {
+    try {
+      const legacyRoamingDb = path.join(app.getPath('userData'), 'medinventory.db');
+      if (
+        path.resolve(legacyRoamingDb).toLowerCase() !== path.resolve(defaultDbPath).toLowerCase() &&
+        fs.existsSync(legacyRoamingDb)
+      ) {
+        fs.mkdirSync(defaultDir, { recursive: true });
+        fs.copyFileSync(legacyRoamingDb, defaultDbPath);
+      }
+    } catch {}
+  }
+
+  return defaultDbPath;
+}
+
+function getExtendedAppInfo() {
+  const base = service ? service.getAppInfo() : { dbFilePath: '', platform: process.platform, arch: process.arch, version: '1.0.0' };
+  const defaultDbPath = path.join(getDefaultLocalDataDir(), 'medinventory.db');
+  const isOverride = Boolean(getCliOrEnvDbOverride());
+  const isDefaultPath =
+    !isOverride &&
+    base.dbFilePath &&
+    path.resolve(base.dbFilePath).toLowerCase() === path.resolve(defaultDbPath).toLowerCase();
+  return {
+    ...base,
+    defaultDbPath,
+    defaultDataDir: getDefaultLocalDataDir(),
+    isDefaultPath,
+    isCliOverride: isOverride,
+  };
+}
+
+async function switchDbDirectory(newDir, persistConfig = true) {
+  if (getCliOrEnvDbOverride()) {
+    throw new Error('Storage folder cannot be changed while launched with a --db-path override.');
+  }
+  const resolvedDir = path.resolve(newDir);
+  fs.mkdirSync(resolvedDir, { recursive: true });
+
+  // Verify folder is writable before modifying state
+  const probeFile = path.join(resolvedDir, `.medinv-write-test-${process.pid}-${Date.now()}.tmp`);
+  try {
+    fs.writeFileSync(probeFile, 'ok');
+    fs.unlinkSync(probeFile);
+  } catch (err) {
+    throw new Error(`Selected folder is not writable: ${err.message}`);
+  }
+
+  const targetDbPath = path.join(resolvedDir, 'medinventory.db');
+  const currentDbPath = service ? service.getAppInfo().dbFilePath : '';
+  if (currentDbPath && path.resolve(currentDbPath).toLowerCase() === path.resolve(targetDbPath).toLowerCase()) {
+    if (persistConfig) {
+      const isDef = path.resolve(resolvedDir).toLowerCase() === path.resolve(getDefaultLocalDataDir()).toLowerCase();
+      writeStorageConfig(isDef ? null : resolvedDir);
+    }
+    return { unchanged: true, ...getExtendedAppInfo() };
+  }
+
+  const existedAtTarget = fs.existsSync(targetDbPath);
+  if (!existedAtTarget && service) {
+    await service.backupDatabase(targetDbPath);
+  }
+
+  const previousService = service;
+  const nextService = await createServiceFn(targetDbPath);
+  service = nextService;
+
+  if (previousService) {
+    try { await previousService.close(); } catch {}
+  }
+
+  if (persistConfig) {
+    const isDef = path.resolve(resolvedDir).toLowerCase() === path.resolve(getDefaultLocalDataDir()).toLowerCase();
+    writeStorageConfig(isDef ? null : resolvedDir);
+  }
+
+  return {
+    unchanged: false,
+    copiedExisting: !existedAtTarget,
+    openedExisting: existedAtTarget,
+    ...getExtendedAppInfo(),
+  };
+}
+
+async function handleChangeDbFolder(options = {}) {
+  let chosenDir = options && options.dirPath;
+  if (!chosenDir) {
+    const currentDir = service && service.getAppInfo().dbFilePath
+      ? path.dirname(service.getAppInfo().dbFilePath)
+      : getDefaultLocalDataDir();
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose Local Storage Folder for MedInventory Database',
+      defaultPath: currentDir,
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (res.canceled || !res.filePaths || !res.filePaths.length) {
+      return { canceled: true };
+    }
+    chosenDir = res.filePaths[0];
+  }
+  const result = await switchDbDirectory(chosenDir, true);
+  return { canceled: false, ...result };
+}
+
+async function handleResetDbFolder() {
+  const defaultDir = getDefaultLocalDataDir();
+  const result = await switchDbDirectory(defaultDir, true);
+  return { canceled: false, ...result };
 }
 
 function wrapIpc(handler) {
@@ -105,12 +266,17 @@ function buildAppMenu() {
           click: () => mainWindow && mainWindow.webContents.send('menu:backup'),
         },
         {
+          label: 'Change Local Storage Folder...',
+          click: () => mainWindow && mainWindow.webContents.send('menu:storage'),
+        },
+        {
           label: 'Open Local Data Folder',
           click: () => {
             if (service) {
               const dbPath = service.getAppInfo().dbFilePath;
               if (dbPath && dbPath !== ':memory:') {
-                shell.showItemInFolder(dbPath);
+                if (fs.existsSync(dbPath)) shell.showItemInFolder(dbPath);
+                else shell.openPath(path.dirname(dbPath));
               }
             }
           },
@@ -162,7 +328,7 @@ function buildAppMenu() {
 }
 
 function registerIpcHandlers() {
-  ipcMain.handle('app:info', wrapIpc(() => service.getAppInfo()));
+  ipcMain.handle('app:info', wrapIpc(() => getExtendedAppInfo()));
   ipcMain.handle('app:openDataFolder', wrapIpc(() => {
     const dbPath = service.getAppInfo().dbFilePath;
     if (dbPath && dbPath !== ':memory:') {
@@ -180,6 +346,8 @@ function registerIpcHandlers() {
     return { opened: false };
   }));
   ipcMain.handle('app:backupDb', wrapIpc((opts) => handleBackupDb(opts)));
+  ipcMain.handle('app:changeDbFolder', wrapIpc((opts) => handleChangeDbFolder(opts)));
+  ipcMain.handle('app:resetDbFolder', wrapIpc(() => handleResetDbFolder()));
 
   ipcMain.handle('meds:list', wrapIpc((search) => service.listMedications(search)));
   ipcMain.handle('meds:add', wrapIpc((payload) => service.addMedication(payload)));
@@ -272,7 +440,8 @@ if (!gotLock) {
 
     const apiModuleUrl = pathToFileURL(path.join(__dirname, 'backend', 'api.mjs')).href;
     const { createMedInventoryService } = await import(apiModuleUrl);
-    service = await createMedInventoryService(resolveDbPath());
+    createServiceFn = createMedInventoryService;
+    service = await createServiceFn(resolveDbPath());
 
     registerIpcHandlers();
     buildAppMenu();
