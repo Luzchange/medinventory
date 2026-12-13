@@ -65,15 +65,136 @@ function normalize(r, scanned, ndcUsed) {
 }
 
 // Returns a normalized drug record or null if not found. Throws on network errors.
-export async function lookupByBarcode(raw) {
+export async function lookupByBarcode(raw, { timeoutMs = 8000 } = {}) {
   const digits = extractNdcDigits(raw);
   for (const cand of productNdcCandidates(digits, raw)) {
     const url = `${API}?search=product_ndc:"${encodeURIComponent(cand)}"&limit=1`;
-    const res = await fetch(url);
+    const res = await fetchWithTimeout(url, timeoutMs);
     if (res.status === 404) continue;          // openFDA returns 404 for no matches
     if (!res.ok) throw new Error(`FDA API error ${res.status}`);
     const json = await res.json();
     if (json.results && json.results.length) return normalize(json.results[0], raw, cand);
   }
   return null;
+}
+
+// fetch() that gives up after timeoutMs so a dead / captive network falls back to offline data quickly.
+async function fetchWithTimeout(url, timeoutMs) {
+  if (typeof AbortController === 'undefined' || !timeoutMs) return fetch(url);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { signal: ctrl.signal });
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw new Error('FDA API timed out (no internet connection?)');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Offline FDA NDC Directory (bundled read-only SQLite database, see scripts/build-fda-db.mjs)
+// `fdaDb` is any object exposing getFirstAsync(sql, params) — expo-sqlite on mobile,
+// the sql.js wrapper on desktop.
+// ---------------------------------------------------------------------------
+
+const OFFLINE_SELECT = `
+  SELECT p.product_ndc, p.brand_name, p.generic_name, p.strength,
+         l.value AS labeler, f.value AS dosage_form, r.value AS route
+  FROM products p
+  LEFT JOIN strings l ON l.id = p.labeler_id
+  LEFT JOIN strings f ON f.id = p.dosage_form_id
+  LEFT JOIN strings r ON r.id = p.route_id`;
+
+const OFFLINE_PACKAGE_SELECT = OFFLINE_SELECT.replace('SELECT p.product_ndc', 'SELECT k.ndc11, k.seg, k.description, p.product_ndc') +
+  ' JOIN packages k ON k.product_id = p.id';
+
+// 10-digit NDC + layout -> { ndc11 (number), seg }
+function ndc11ForLayout(d10, layout) {
+  if (layout === 44) return { ndc11: Number(`0${d10}`), seg: 44 };                                // 4-4-2
+  if (layout === 53) return { ndc11: Number(`${d10.slice(0, 5)}0${d10.slice(5)}`), seg: 53 };    // 5-3-2
+  return { ndc11: Number(`${d10.slice(0, 9)}0${d10.slice(9)}`), seg: 54 };                        // 5-4-1
+}
+
+// Rebuild "0002-3227-30" from the stored ndc11 number + layout.
+function packageNdcFrom(ndc11, seg) {
+  const s = String(ndc11).padStart(11, '0');
+  const L = Math.floor(seg / 10), P = seg % 10, K = 10 - L - P;
+  return `${s.slice(5 - L, 5)}-${s.slice(9 - P, 9)}-${s.slice(11 - K)}`;
+}
+
+// Package-level candidates ({ ndc11, seg? }) for a scanned / typed code.
+export function packageNdcCandidates(digits, raw = '') {
+  const out = [];
+  const m = String(raw || '').trim().match(/^(\d{4,5})-(\d{3,4})-(\d{1,2})$/);
+  if (m && m[1].length + m[2].length + m[3].length === 10) {
+    out.push({ ndc11: Number(m[1].padStart(5, '0') + m[2].padStart(4, '0') + m[3].padStart(2, '0')), seg: m[1].length * 10 + m[2].length });
+  }
+  if (digits && digits.length === 10) {
+    for (const layout of [44, 53, 54]) out.push(ndc11ForLayout(digits, layout));
+  } else if (digits && digits.length === 11) {
+    out.push({ ndc11: Number(digits), seg: null });
+  }
+  return out;
+}
+
+// Returns a normalized drug record from the offline database, or null.
+export async function lookupOffline(fdaDb, raw) {
+  if (!fdaDb) return null;
+  const digits = extractNdcDigits(raw);
+
+  // 1. Exact package match (the barcode on the box encodes the full package NDC)
+  for (const c of packageNdcCandidates(digits, raw)) {
+    const row = c.seg
+      ? await fdaDb.getFirstAsync(`${OFFLINE_PACKAGE_SELECT} WHERE k.ndc11 = ? AND k.seg = ? LIMIT 1`, [c.ndc11, c.seg])
+      : await fdaDb.getFirstAsync(`${OFFLINE_PACKAGE_SELECT} WHERE k.ndc11 = ? LIMIT 1`, [c.ndc11]);
+    if (row) return normalizeOffline(row, raw, packageNdcFrom(row.ndc11, row.seg));
+  }
+
+  // 2. Product-level match (same candidates the online lookup uses)
+  for (const cand of productNdcCandidates(digits, raw)) {
+    const row = await fdaDb.getFirstAsync(`${OFFLINE_SELECT} WHERE p.product_ndc = ? LIMIT 1`, [cand]);
+    if (row) {
+      const pkg = await fdaDb.getFirstAsync(
+        'SELECT k.description FROM packages k JOIN products p ON p.id = k.product_id WHERE p.product_ndc = ? LIMIT 1', [cand]);
+      return normalizeOffline({ ...row, description: pkg ? pkg.description : '' }, raw, null);
+    }
+  }
+  return null;
+}
+
+function normalizeOffline(r, scanned, packageNdc) {
+  return {
+    ndc: r.product_ndc,
+    brand_name: r.brand_name || '',
+    generic_name: r.generic_name || '',
+    labeler: r.labeler || '',
+    dosage_form: r.dosage_form || '',
+    route: r.route || '',
+    strength: r.strength || '',
+    package_description: r.description ? (packageNdc ? `${r.description} (${packageNdc})` : r.description) : '',
+    package_ndc: packageNdc || '',
+    barcode: scanned,
+  };
+}
+
+// Online openFDA first; if there is no internet (or no online match), use the bundled offline database.
+// Resolves to { drug, source: 'fda' | 'fda_offline' | 'none', onlineError }.
+export async function lookupDrug(raw, { fdaDb = null, getFdaDb = null, timeoutMs = 8000 } = {}) {
+  let onlineError = null;
+  try {
+    const drug = await lookupByBarcode(raw, { timeoutMs });
+    if (drug) return { drug, source: 'fda', onlineError: null };
+  } catch (err) {
+    onlineError = err;
+  }
+  try {
+    const db = fdaDb || (getFdaDb ? await getFdaDb() : null);
+    const drug = await lookupOffline(db, raw);
+    if (drug) return { drug, source: 'fda_offline', onlineError };
+  } catch (err) {
+    console.warn('[ndc] Offline FDA database lookup failed:', err && err.message);
+  }
+  return { drug: null, source: 'none', onlineError };
 }

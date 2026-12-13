@@ -253,6 +253,38 @@ async function run() {
   assert.deepEqual(productNdcCandidates('0002322730'), ['0002-3227', '00023-227', '00023-2273']);
   console.log('[PASS] NDC barcode extraction and candidate generation verified.');
 
+  // 8. Bundled offline FDA NDC database is used when there is no internet
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new TypeError('fetch failed (simulated no internet)'); };
+  try {
+    const offSvc = await createMedInventoryService(path.join(tmpDir, 'offline.db'));
+    const info = offSvc.getAppInfo();
+    assert.equal(info.offlineFda.available, true, 'Offline FDA database bundled with desktop app');
+    assert.ok(info.offlineFda.productCount > 100000, 'Offline FDA database has the full NDC directory');
+    assert.match(info.version, /^\d+\.\d+\.\d+$/, 'Version read from package.json');
+
+    const byUpc = await offSvc.lookupBarcode('300023227305');
+    assert.equal(byUpc.found, true, 'UPC barcode resolved offline');
+    assert.equal(byUpc.source, 'fda_offline', 'Source is the offline FDA database');
+    assert.equal(byUpc.drug.ndc, '0002-3227', 'Offline product NDC');
+    assert.equal(byUpc.drug.package_ndc, '0002-3227-30', 'Offline exact package NDC match');
+    assert.ok(byUpc.drug.brand_name, 'Offline brand name populated');
+
+    const byProduct = await offSvc.lookupBarcode('0002-3227');
+    assert.equal(byProduct.source, 'fda_offline', 'Product NDC resolved offline');
+
+    await assert.rejects(() => offSvc.lookupBarcode('300000000000'), /offline FDA database/, 'Unknown NDC offline reports both sources');
+    await offSvc.close();
+
+    // Without a bundled database the original online-only behaviour remains
+    const noFdaSvc = await createMedInventoryService(':memory:', { fdaDbPath: null });
+    await assert.rejects(() => noFdaSvc.lookupBarcode('300023227305'), /fetch failed/);
+    await noFdaSvc.close();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  console.log('[PASS] Offline FDA NDC database fallback (no internet) verified.');
+
   fs.rmSync(tmpDir, { recursive: true, force: true });
   console.log('=== ALL DESKTOP BACKEND TESTS PASSED ===');
 }

@@ -5,4 +5,5 @@ dist/
 *.aab
 *.exe
 desktop/core/
+desktop/data/
 desktop/renderer/vendor/

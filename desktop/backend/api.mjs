@@ -1,5 +1,9 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   createDesktopDb,
+  openReadOnlyDb,
   addMedication,
   updateMedication,
   deleteMedication,
@@ -28,8 +32,15 @@ import {
 import {
   extractNdcDigits,
   productNdcCandidates,
-  lookupByBarcode,
+  packageNdcCandidates,
+  lookupDrug,
 } from '../core/ndc.js';
+import {
+  FDA_DB_VERSION,
+  FDA_DB_LAST_UPDATED,
+  FDA_DB_PRODUCT_COUNT,
+  FDA_DB_PACKAGE_COUNT,
+} from '../core/fdaDbInfo.js';
 import {
   buildInventoryBalancesCsv,
   buildMovementHistoryCsv,
@@ -38,8 +49,32 @@ import {
   writeCsvFile,
 } from './csv.mjs';
 
-export async function createMedInventoryService(dbFilePath) {
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_FDA_DB_PATH = path.join(__dirname, '..', 'data', 'fda_ndc.db');
+const APP_VERSION = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')).version;
+  } catch {
+    return '0.0.0';
+  }
+})();
+
+export async function createMedInventoryService(dbFilePath, options = {}) {
   const db = await createDesktopDb(dbFilePath);
+
+  // Offline FDA NDC Directory: loaded lazily on the first lookup to keep startup fast.
+  const fdaDbPath = options.fdaDbPath === undefined ? DEFAULT_FDA_DB_PATH : options.fdaDbPath;
+  let fdaDbPromise = null;
+  const getFdaDb = () => {
+    if (!fdaDbPromise) {
+      fdaDbPromise = openReadOnlyDb(fdaDbPath).catch((err) => {
+        fdaDbPromise = null;
+        throw err;
+      });
+    }
+    return fdaDbPromise;
+  };
+  const fetchTimeoutMs = options.fetchTimeoutMs || 8000;
 
   return {
     db,
@@ -49,7 +84,14 @@ export async function createMedInventoryService(dbFilePath) {
         dbFilePath: db.dbFilePath,
         platform: process.platform,
         arch: process.arch,
-        version: '1.0.0',
+        version: APP_VERSION,
+        offlineFda: {
+          available: !!fdaDbPath && fs.existsSync(fdaDbPath),
+          version: FDA_DB_VERSION,
+          lastUpdated: FDA_DB_LAST_UPDATED,
+          productCount: FDA_DB_PRODUCT_COUNT,
+          packageCount: FDA_DB_PACKAGE_COUNT,
+        },
       };
     },
 
@@ -103,7 +145,8 @@ export async function createMedInventoryService(dbFilePath) {
       return { ok: true };
     },
 
-    // Offline-first Lookup: 1) Local QR/Barcode Registry -> 2) openFDA NDC -> 3) Local Medications fallback
+    // Offline-first Lookup: 1) Local QR/Barcode Registry -> 2) openFDA NDC (online) ->
+    // 3) bundled offline FDA NDC Directory -> 4) Local Medications fallback
     async lookupBarcode(rawCode) {
       const code = String(rawCode || '').trim();
       if (!code) throw new Error('Please enter or scan a QR code, barcode, or NDC.');
@@ -141,24 +184,25 @@ export async function createMedInventoryService(dbFilePath) {
         };
       }
 
-      // 2. Try openFDA NDC lookup if input yields NDC candidates
+      // 2. openFDA NDC lookup online, falling back to the bundled offline FDA database
       const digits = extractNdcDigits(code);
       const candidates = productNdcCandidates(digits, code);
       let drug = null;
+      let fdaSource = 'fda';
       let fdaError = null;
-      if (candidates.length > 0) {
-        try {
-          drug = await lookupByBarcode(code);
-        } catch (err) {
-          fdaError = err;
-        }
+      if (candidates.length > 0 || packageNdcCandidates(digits, code).length > 0) {
+        const res = await lookupDrug(code, { getFdaDb, timeoutMs: fetchTimeoutMs });
+        drug = res.drug;
+        fdaSource = res.source;
+        fdaError = res.onlineError;
       }
 
       if (drug) {
         const existing = drug.ndc ? await findByNdc(db, drug.ndc) : null;
         return {
           found: true,
-          source: 'fda',
+          source: fdaSource,
+          offlineFdaLastUpdated: fdaSource === 'fda_offline' ? FDA_DB_LAST_UPDATED : null,
           drug,
           existing,
           digits,
@@ -196,7 +240,9 @@ export async function createMedInventoryService(dbFilePath) {
         };
       }
 
-      if (fdaError) throw fdaError;
+      if (fdaError) {
+        throw new Error(`${fdaError.message}. Not found in the offline FDA database (data as of ${FDA_DB_LAST_UPDATED}) either`);
+      }
 
       return {
         found: false,

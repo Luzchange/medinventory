@@ -12,7 +12,7 @@ fs.mkdirSync(coreDir, { recursive: true });
 fs.mkdirSync(vendorDir, { recursive: true });
 
 // Keep desktop core logic 100% synced with the shared Expo source files
-const coreFiles = ['ledger.js', 'ndc.js', 'theme.js'];
+const coreFiles = ['ledger.js', 'ndc.js', 'theme.js', 'fdaDbInfo.js'];
 for (const file of coreFiles) {
   const from = path.join(srcRoot, file);
   const to = path.join(coreDir, file);
@@ -28,6 +28,20 @@ fs.writeFileSync(
   JSON.stringify({ type: 'module' }, null, 2) + '\n',
   'utf8'
 );
+
+// Bundle the offline FDA NDC Directory database (built by ../scripts/build-fda-db.mjs)
+const fdaSrc = path.resolve(desktopRoot, '..', 'assets', 'fda_ndc.db');
+const fdaDest = path.join(desktopRoot, 'data', 'fda_ndc.db');
+if (!fs.existsSync(fdaSrc)) {
+  throw new Error(`Missing offline FDA database: ${fdaSrc} (run: node scripts/build-fda-db.mjs)`);
+}
+fs.mkdirSync(path.dirname(fdaDest), { recursive: true });
+const srcStat = fs.statSync(fdaSrc);
+const destStat = fs.existsSync(fdaDest) ? fs.statSync(fdaDest) : null;
+if (!destStat || destStat.size !== srcStat.size || destStat.mtimeMs < srcStat.mtimeMs) {
+  fs.copyFileSync(fdaSrc, fdaDest);
+  console.log(`[sync-core] Copied offline FDA database (${(srcStat.size / 1048576).toFixed(1)} MB)`);
+}
 
 // Copy @zxing/browser UMD bundle for offline webcam barcode scanning if installed
 const zxingCandidates = [

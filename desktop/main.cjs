@@ -85,7 +85,7 @@ function resolveDbPath() {
 }
 
 function getExtendedAppInfo() {
-  const base = service ? service.getAppInfo() : { dbFilePath: '', platform: process.platform, arch: process.arch, version: '1.0.0' };
+  const base = service ? service.getAppInfo() : { dbFilePath: '', platform: process.platform, arch: process.arch, version: app.getVersion() };
   const defaultDbPath = path.join(getDefaultLocalDataDir(), 'medinventory.db');
   const isOverride = Boolean(getCliOrEnvDbOverride());
   const isDefaultPath =

@@ -173,6 +173,45 @@ const SCHEMA_SQL = `
   CREATE INDEX IF NOT EXISTS idx_local_codes_med ON local_codes(medication_id);
 `;
 
+// Opens a bundled read-only SQLite database (e.g. the offline FDA NDC Directory).
+// Kept separate from the inventory DB so it is never re-exported/persisted on every write.
+export async function openReadOnlyDb(filePath) {
+  if (!filePath || !fs.existsSync(filePath)) return null;
+  const SQL = await getSqlJs();
+  const rawDb = new SQL.Database(fs.readFileSync(filePath));
+  const getFirst = (sql, params = []) => {
+    const stmt = rawDb.prepare(sql);
+    try {
+      const clean = sanitizeParams(params);
+      if (clean.length) stmt.bind(clean);
+      return stmt.step() ? stmt.getAsObject() : null;
+    } finally {
+      stmt.free();
+    }
+  };
+  return {
+    filePath,
+    async getFirstAsync(sql, params = []) {
+      return getFirst(sql, params);
+    },
+    async getAllAsync(sql, params = []) {
+      const stmt = rawDb.prepare(sql);
+      const rows = [];
+      try {
+        const clean = sanitizeParams(params);
+        if (clean.length) stmt.bind(clean);
+        while (stmt.step()) rows.push(stmt.getAsObject());
+        return rows;
+      } finally {
+        stmt.free();
+      }
+    },
+    close() {
+      rawDb.close();
+    },
+  };
+}
+
 export async function createDesktopDb(dbFilePath = ':memory:') {
   const SQL = await getSqlJs();
   const isMemory = !dbFilePath || dbFilePath === ':memory:';

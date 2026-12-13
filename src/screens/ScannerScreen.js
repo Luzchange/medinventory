@@ -1,7 +1,9 @@
 import React, { useState, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, TextInput, ScrollView, Alert } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { lookupByBarcode } from '../ndc';
+import { lookupDrug } from '../ndc';
+import { getFdaDb } from '../fdaOffline';
+import { FDA_DB_LAST_UPDATED } from '../fdaDbInfo';
 import { addMedication, findByNdc, findLocalCode, saveLocalCode } from '../db';
 import { c } from '../theme';
 
@@ -54,16 +56,19 @@ export default function ScannerScreen({ onSaved }) {
         return;
       }
 
-      const d = await lookupByBarcode(code);
+      const { drug: d, source, onlineError } = await lookupDrug(code, { getFdaDb });
       if (!d) {
-        Alert.alert('Not found', `No local code or FDA NDC match for ${code}. Add it manually?`, [
+        const why = onlineError
+          ? `No internet connection, and ${code} is not in the local codes or the offline FDA database.`
+          : `No local code or FDA NDC match for ${code}.`;
+        Alert.alert('Not found', `${why} Add it manually?`, [
           { text: 'Rescan', onPress: reset },
           { text: 'Add manually', onPress: () => setDrug({ ndc: code, barcode: code, brand_name: '', generic_name: '', manual: true }) },
         ]);
       } else {
         const existing = await findByNdc(d.ndc);
         if (existing) setForm(f => ({ ...f, lot_number: existing.lot_number, location: existing.location }));
-        setDrug(d);
+        setDrug({ ...d, source });
       }
     } catch (e) {
       Alert.alert('Lookup failed', e.message || 'Check your connection.', [
@@ -74,7 +79,8 @@ export default function ScannerScreen({ onSaved }) {
   };
 
   const save = async () => {
-    const newId = await addMedication({ ...drug, ...form });
+    const { source, package_ndc, ...rest } = drug;
+    const newId = await addMedication({ ...rest, ...form });
     if (drug.manual && drug.barcode) {
       await saveLocalCode({
         code_value: drug.barcode,
@@ -110,7 +116,11 @@ export default function ScannerScreen({ onSaved }) {
               <Text style={s.sub}>{drug.labeler}</Text>
             </>
           )}
-          <Text style={s.mono}>NDC {drug.ndc}</Text>
+          <Text style={s.mono}>NDC {drug.ndc}{drug.package_ndc ? ` · Pkg ${drug.package_ndc}` : ''}</Text>
+          {drug.source === 'fda_offline' && (
+            <Text style={s.offline}>Offline FDA database (data as of {FDA_DB_LAST_UPDATED})</Text>
+          )}
+          {drug.source === 'fda' && <Text style={s.sub}>openFDA (online)</Text>}
         </View>
         <View style={s.card}>
           {[['quantity','Quantity','numeric'],['lot_number','Lot number'],['expiry_date','Expiry (YYYY-MM-DD)'],['location','Location'],['notes','Notes']].map(([k, l, kb]) => (
@@ -136,7 +146,7 @@ export default function ScannerScreen({ onSaved }) {
         onBarcodeScanned={busy ? undefined : ({ data }) => handle(data)}
       />
       <View style={s.overlay} pointerEvents="none"><View style={s.frame} /></View>
-      {busy && <View style={s.busy}><ActivityIndicator size="large" color="#fff" /><Text style={{ color: '#fff', marginTop: 8 }}>Looking up FDA NDC…</Text></View>}
+      {busy && <View style={s.busy}><ActivityIndicator size="large" color="#fff" /><Text style={{ color: '#fff', marginTop: 8 }}>Looking up FDA NDC (online, then offline)…</Text></View>}
       <View style={s.bottom}>
         <TouchableOpacity onPress={() => setTorch(t => !t)}><Text style={s.link}>{torch ? 'Torch off' : 'Torch on'}</Text></TouchableOpacity>
         <TextInput style={[s.input, { flex: 1, marginHorizontal: 10, marginBottom: 0 }]} placeholder="Or type barcode / NDC" value={manual}
@@ -155,6 +165,7 @@ const s = StyleSheet.create({
   title: { fontSize: 20, fontWeight: '700', color: c.text },
   sub: { color: c.mute, marginTop: 2 },
   mono: { marginTop: 8, fontFamily: 'monospace', color: c.text },
+  offline: { marginTop: 6, color: '#8A5A00', fontWeight: '600' },
   label: { fontSize: 12, color: c.mute, marginTop: 8, marginBottom: 4 },
   input: { borderWidth: 1, borderColor: c.line, borderRadius: 8, padding: 10, backgroundColor: '#fff', marginBottom: 4 },
   btn: { backgroundColor: c.primary, padding: 14, borderRadius: 10, alignItems: 'center', marginTop: 8 },

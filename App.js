@@ -10,6 +10,9 @@ import ReturnScreen from './src/screens/ReturnScreen';
 import OutstandingScreen from './src/screens/OutstandingScreen';
 import HistoryScreen from './src/screens/HistoryScreen';
 import { c } from './src/theme';
+import { FDA_DB_LAST_UPDATED, FDA_DB_PRODUCT_COUNT } from './src/fdaDbInfo';
+
+const APP_VERSION = require('./app.json').expo.version;
 
 export default function App() {
   const [tab, setTab] = useState('dash'); // 'dash', 'inv', 'checkout', 'return', 'outstanding', 'history', 'scan'
@@ -156,6 +159,9 @@ export default function App() {
                 </View>
                 <Text style={s.aboutNote}>
                   MedInventory is a local medication inventory and chain-of-custody tracker only. openFDA data is informational and not a substitute for clinical or pharmacy verification.
+                </Text>
+                <Text style={s.aboutNote}>
+                  Version {APP_VERSION} · Offline FDA NDC Directory bundled (data as of {FDA_DB_LAST_UPDATED}, {FDA_DB_PRODUCT_COUNT.toLocaleString()} products). Used automatically when there is no internet connection.
                 </Text>
               </ScrollView>
               <TouchableOpacity style={s.aboutCloseBtn} onPress={() => setShowAbout(false)}>

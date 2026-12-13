@@ -1,7 +1,7 @@
 {
   "name": "medinventory-desktop",
   "productName": "MedInventory",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Guru",
   "description": "MedInventory — Clinical Drug Inventory & Chain of Custody for Windows",
   "main": "main.cjs",
@@ -40,6 +40,7 @@
       "preload.cjs",
       "backend/**/*",
       "core/**/*",
+      "data/**/*",
       "renderer/**/*",
       "assets/icon.png",
       "assets/icon.ico",

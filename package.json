@@ -1,8 +1,8 @@
 {
   "name": "medinventory",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "main": "index.js",
-  "scripts": { "start": "expo start", "android": "expo start --android" },
+  "scripts": { "start": "expo start", "android": "expo start --android", "build:fda-db": "node scripts/build-fda-db.mjs" },
   "dependencies": {
     "expo": "~54.0.0",
     "expo-camera": "~17.0.0",

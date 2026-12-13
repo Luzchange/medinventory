@@ -528,6 +528,7 @@
         <ul style="margin:0 0 12px; padding-left:20px; display:flex; flex-direction:column; gap:5px; font-size:12.5px; color:var(--mute)">
           <li>Use generic unit, team, or location labels only (e.g., <em>"ICU Night Team"</em>, <em>"Bed 4 Trauma"</em>, <em>"Cabinet A"</em>).</li>
           <li>openFDA lookup data is informational only and is not a substitute for clinical or pharmacy verification.</li>
+          <li>Offline FDA NDC Directory bundled${state.appInfo && state.appInfo.offlineFda ? ` (data as of ${esc(state.appInfo.offlineFda.lastUpdated)}, ${Number(state.appInfo.offlineFda.productCount || 0).toLocaleString()} products)` : ''} — used automatically when there is no internet connection.</li>
           <li>Local SQLite database: <span class="mono" style="word-break:break-all">${esc(dbPath)}</span></li>
         </ul>
       `,
@@ -2183,7 +2184,7 @@
       <div class="page-header">
         <div>
           <h1 class="page-title">Scan or Add Medication</h1>
-          <p class="page-subtitle">Scan locally developed QR codes &amp; barcodes (offline), query openFDA NDCs, or add manually</p>
+          <p class="page-subtitle">Scan locally developed QR codes &amp; barcodes (offline), query FDA NDCs (online or bundled offline database), or add manually</p>
         </div>
         <div class="btn-row">
           <button class="btn btn-outline" id="scan-manage-local-btn">🏷️ Local QR / Barcodes</button>
@@ -2195,7 +2196,7 @@
         <div class="card">
           <div class="section-title" style="margin-top:0">Local QR / Barcode &amp; FDA NDC Lookup</div>
           <p class="item-sub" style="margin-bottom:12px">
-            Scan with your Toughpad/USB barcode reader or type any locally registered QR code, custom barcode, or NDC. Checks your local offline registry first, then openFDA.
+            Scan with your Toughpad/USB barcode reader or type any locally registered QR code, custom barcode, or NDC. Checks your local offline registry first, then openFDA (online), then the bundled offline FDA NDC database when there is no internet.
           </p>
           <div class="toolbar">
             <input type="text" class="input" style="flex:1; font-size:15px; font-weight:600" id="scan-barcode-input" placeholder="Scan QR code, custom barcode, or NDC..." autocomplete="off" />
@@ -2246,7 +2247,7 @@
         return;
       }
       lookupBtn.disabled = true;
-      statusEl.innerHTML = `<div class="banner">Looking up <span class="mono"><strong>${esc(code)}</strong></span> against openFDA NDC directory…</div>`;
+      statusEl.innerHTML = `<div class="banner">Looking up <span class="mono"><strong>${esc(code)}</strong></span> against the FDA NDC directory (online, then offline)…</div>`;
       try {
         const res = await api.meds.lookupBarcode(code);
         stopWebcam();
@@ -2501,7 +2502,9 @@
                 ? '🏷️ Matched from Local QR / Barcode Registry (Offline)'
                 : (d.lookupSource === 'local_inventory'
                   ? '📦 Matched from Local Inventory (Offline)'
-                  : '✓ Matched via openFDA NDC Directory')}
+                  : (d.lookupSource === 'fda_offline'
+                    ? `💾 Matched from Offline FDA NDC Database (no internet${state.appInfo && state.appInfo.offlineFda ? ` · data as of ${esc(state.appInfo.offlineFda.lastUpdated)}` : ''})`
+                    : '✓ Matched via openFDA NDC Directory'))}
             </div>
             <div class="item-title" style="font-size:20px; margin-bottom:6px">${esc(d.brand_name || d.generic_name || d.ndc)}</div>
             <div class="item-sub"><strong>Generic:</strong> ${esc(d.generic_name || '—')}</div>
