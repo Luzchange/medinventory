@@ -128,6 +128,15 @@ html, body {
   flex-shrink: 0;
 }
 
+.status-dot.off {
+  background: #94A3B8;
+}
+
+#scanner-dot {
+  display: inline-block;
+  margin-right: 6px;
+}
+
 .header-btn {
   background: rgba(255, 255, 255, 0.16);
   color: #fff;
@@ -613,6 +622,67 @@ html, body {
 .pill.active-danger {
   background: var(--danger);
   color: #fff;
+}
+
+/* Large touch targets for either/or decisions */
+.choice-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.choice {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 56px;
+  padding: 9px 12px;
+  text-align: left;
+  font-family: inherit;
+  font-size: 13.5px;
+  color: var(--text);
+  background: #fff;
+  border: 2px solid var(--line);
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.choice span {
+  font-size: 12px;
+  color: var(--mute);
+}
+
+.choice.selected {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.out-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.out-actions .btn {
+  min-height: 44px;
+}
+
+.scanner-connect {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+.scanner-connect > :last-child {
+  flex: 1;
+  min-width: 200px;
+}
+
+.scanner-url {
+  font-size: 18px;
+  font-weight: 700;
 }
 
 .segment-bar {
@@ -1212,10 +1282,12 @@ html, body {
     min-height: 40px;
   }
 
+  /* Tablet: keep messages away from the form fields and submit button at the bottom */
   .toast-container {
-    bottom: 66px;
-    right: 12px;
-    max-width: calc(100vw - 24px);
+    top: 58px;
+    bottom: auto;
+    right: 10px;
+    max-width: calc(100vw - 20px);
   }
 }
 
@@ -1370,4 +1442,8 @@ html, body {
   .btn-row > .btn {
     flex: 1 1 auto;
   }
+}
+
+@media (max-width: 430px) {
+  .brand-title { display: none; } /* the logo stays; four header buttons need the room */
 }

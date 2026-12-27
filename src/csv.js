@@ -10,25 +10,29 @@ const esc = (v) => {
 };
 
 // 1. Inventory Balances (Existing + enriched)
+// Every medication export starts with Name, Dose, Quantity, Expiration. The detail columns follow.
 const BALANCES_COLUMNS = [
-  'id', 'ndc', 'barcode', 'brand_name', 'generic_name', 'strength', 'dosage_form',
-  'route', 'labeler', 'package_description', 'stock_unit', 'quantity_available',
-  'quantity_quarantined', 'lot_number', 'expiry_date', 'location', 'notes', 'updated_at'
+  'Name', 'Dose', 'Quantity', 'Expiration',
+  'id', 'ndc', 'barcode', 'brand_name', 'generic_name', 'dosage_form',
+  'route', 'labeler', 'package_description', 'stock_unit',
+  'quantity_quarantined', 'lot_number', 'location', 'notes', 'updated_at'
 ];
 
 // 2. Medication Movement History
 const MOVEMENT_COLUMNS = [
-  'event_id', 'checkout_id', 'checkout_line_id', 'event_type', 'medication_name',
-  'strength', 'product_id', 'lot_number', 'stock_unit', 'quantity', 'source_location',
+  'Name', 'Dose', 'Quantity', 'Expiration',
+  'event_id', 'checkout_id', 'checkout_line_id', 'event_type',
+  'product_id', 'lot_number', 'stock_unit', 'source_location',
   'destination_location', 'person_or_team', 'disposition', 'reason', 'recorded_by',
   'event_timestamp', 'expected_return_date', 'notes'
 ];
 
 // 3. Current Outstanding Check-Outs
 const OUTSTANDING_COLUMNS = [
-  'checkout_id', 'checkout_line_id', 'medication_name', 'lot_number', 'stock_unit',
+  'Name', 'Dose', 'Quantity', 'Expiration',
+  'checkout_id', 'checkout_line_id', 'lot_number', 'stock_unit',
   'quantity_checked_out', 'usable_quantity_returned', 'quarantined_quantity_returned',
-  'quantity_consumed', 'quantity_wasted_or_lost', 'quantity_outstanding',
+  'quantity_consumed', 'quantity_wasted_or_lost',
   'person_or_team', 'destination', 'issued_at', 'expected_return_date', 'status', 'overdue'
 ];
 
@@ -50,21 +54,22 @@ export async function exportInventoryBalancesCsv() {
   qRows.forEach(r => { qMap[r.medication_id] = r.q_sum; });
 
   const rows = meds.map(m => ({
+    Name: m.brand_name || m.generic_name || m.ndc || `Med #${m.id}`,
+    Dose: m.strength,
+    Quantity: m.quantity,
+    Expiration: m.expiry_date,
     id: m.id,
     ndc: m.ndc,
     barcode: m.barcode,
     brand_name: m.brand_name,
     generic_name: m.generic_name,
-    strength: m.strength,
     dosage_form: m.dosage_form,
     route: m.route,
     labeler: m.labeler,
     package_description: m.package_description,
     stock_unit: m.stock_unit || 'tablets',
-    quantity_available: m.quantity,
     quantity_quarantined: qMap[m.id] || 0,
     lot_number: m.lot_number,
-    expiry_date: m.expiry_date,
     location: m.location,
     notes: m.notes,
     updated_at: m.updated_at,
@@ -88,16 +93,17 @@ export async function exportMovementHistoryCsv(filters = {}) {
   checkouts.forEach(c => { coMap[c.checkout_id] = c.expected_return_date; });
 
   const rows = events.map(e => ({
+    Name: e.brand_name || e.generic_name || `Med #${e.medication_id}`,
+    Dose: e.strength || '',
+    Quantity: e.quantity,
+    Expiration: e.expiry_date || '',
     event_id: e.event_id,
     checkout_id: e.checkout_id || 'N/A',
     checkout_line_id: e.checkout_line_id || 'N/A',
     event_type: e.event_type,
-    medication_name: e.brand_name || e.generic_name || `Med #${e.medication_id}`,
-    strength: e.strength || '',
     product_id: e.ndc || String(e.medication_id),
     lot_number: e.lot_number || '',
     stock_unit: e.stock_unit,
-    quantity: e.quantity,
     source_location: e.source_location || '',
     destination_location: e.destination_location || '',
     person_or_team: e.person_or_team || '',
@@ -122,9 +128,12 @@ export async function exportOutstandingCheckoutsCsv() {
   if (!outstanding.length) throw new Error('No outstanding checkouts found.');
 
   const rows = outstanding.map(o => ({
+    Name: o.brand_name || o.generic_name || `Med #${o.medication_id}`,
+    Dose: o.strength || '',
+    Quantity: o.outstanding, // still outstanding
+    Expiration: o.expiry_date || '',
     checkout_id: o.checkout_id,
     checkout_line_id: o.line_id,
-    medication_name: o.brand_name || o.generic_name || `Med #${o.medication_id}`,
     lot_number: o.lot_number || '',
     stock_unit: o.stock_unit,
     quantity_checked_out: o.checked_out,
@@ -132,7 +141,6 @@ export async function exportOutstandingCheckoutsCsv() {
     quarantined_quantity_returned: o.returned_quarantine,
     quantity_consumed: o.consumed,
     quantity_wasted_or_lost: o.wasted_lost,
-    quantity_outstanding: o.outstanding,
     person_or_team: o.person_or_team,
     destination: o.destination || '',
     issued_at: o.created_at,

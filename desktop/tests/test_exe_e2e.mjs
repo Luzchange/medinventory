@@ -148,9 +148,12 @@ class CdpClient {
 
 async function launchExe(exePath, dbPath, userDataDir, extraArgs = []) {
   const port = await getFreePort();
+  const scanPort = await getFreePort();
+  // To test the unpackaged app: MEDINV_E2E_ARGS=". --no-sandbox" with the Electron binary as the EXE
+  const appArgs = (process.env.MEDINV_E2E_ARGS || '').split(' ').filter(Boolean);
   const child = spawn(
     exePath,
-    [`--db-path=${dbPath}`, `--user-data-dir=${userDataDir}`, `--remote-debugging-port=${port}`, ...extraArgs],
+    [...appArgs, `--scan-port=${scanPort}`, `--db-path=${dbPath}`, `--user-data-dir=${userDataDir}`, `--remote-debugging-port=${port}`, ...extraArgs],
     { stdio: ['ignore', 'pipe', 'pipe'] }
   );
 
@@ -163,23 +166,130 @@ async function launchExe(exePath, dbPath, userDataDir, extraArgs = []) {
 
   // Wait for renderer boot (metric-available rendered)
   await cdp.waitFor('#metric-available', 15000);
-  return { child, cdp, getStderr: () => stderr };
+  return { child, cdp, scanUrl: `http://127.0.0.1:${scanPort}`, getStderr: () => stderr };
 }
 
 async function stopExe(child, cdp) {
+  const exit = child.exitCode !== null ? Promise.resolve(true) : new Promise((resolve) => child.once('exit', () => resolve(true)));
   if (cdp) {
-    try { await cdp.eval('window.close();'); } catch {}
+    // The window may be gone before it answers, so never wait on the reply alone
+    await Promise.race([cdp.eval('window.close();').catch(() => {}), exit, sleep(2000)]);
     cdp.close();
   }
-  const exited = await new Promise((resolve) => {
-    let done = false;
-    child.once('exit', () => { done = true; resolve(true); });
-    setTimeout(() => { if (!done) resolve(false); }, 4000);
-  });
-  if (!exited) {
+  if (!(await Promise.race([exit, sleep(4000).then(() => false)]))) {
     try { child.kill(); } catch {}
     await sleep(500);
   }
+}
+
+// Dispensed check-out, one-tap closing, undo, and scans posted the way the Android app posts them
+async function verifyDispenseAndScan({ cdp, scanUrl }, screenshotDir) {
+  const shot = async (name) => { if (screenshotDir) await cdp.screenshot(path.join(screenshotDir, `${name}.png`)); };
+  const scan = async (code) => {
+    const res = await fetch(`${scanUrl}/api/scan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, source: 'camera' }),
+    });
+    await sleep(500);
+    return res.json();
+  };
+  const value = (sel) => cdp.eval(`return document.querySelector(${JSON.stringify(sel)}).value;`);
+  const activeId = () => cdp.eval('return document.activeElement && document.activeElement.id;');
+  const available = async () => (await cdp.eval(`return await window.medInventory.meds.list('Amoxicillin');`))[0].quantity;
+  const outstanding = () => cdp.eval(`return await window.medInventory.ledger.outstanding('');`);
+
+  // Scan from the Hub opens Check Out with the medication selected and the quantity focused
+  assert.equal((await scan('0002322730')).status, 'matched');
+  await cdp.waitFor('#co-selected-banner:not(.hidden)');
+  assert.ok((await cdp.text('#co-selected-banner')).includes('Amoxicillin'));
+  assert.equal(await activeId(), 'co-qty');
+  assert.equal(await value('#co-search'), '0002-3227-30');
+
+  // Dispense 5: one tap, no confirmation, nothing outstanding
+  await cdp.fill('#co-qty', '5');
+  await cdp.fill('#co-person', 'AF Provider');
+  await cdp.click('#co-mode-dispense');
+  await shot('exe-06-checkout-dispense');
+  await scan('0002322730'); // same item again must not lose what was typed
+  assert.equal(await value('#co-qty'), '5');
+  assert.equal(await value('#co-person'), 'AF Provider');
+  await cdp.click('#co-submit-btn');
+  await sleep(400);
+  assert.equal(await available(), 83);
+  assert.equal((await outstanding()).length, 0, 'Dispensed medication is never outstanding');
+  await cdp.click('.toast-action');
+  await sleep(500);
+  assert.equal(await available(), 88, 'Undo restores the stock');
+
+  // Two open check-outs, cleared from the list
+  const checkOutReturnable = async (qty) => {
+    await cdp.click('#nav-checkout');
+    await scan('0002322730');
+    await cdp.click('#co-mode-return');
+    await cdp.fill('#co-qty', String(qty));
+    await cdp.fill('#co-person', 'Army Medic');
+    await cdp.click('#co-submit-btn');
+    await cdp.waitFor('#out-list [data-close-line]');
+  };
+  await checkOutReturnable(4);
+  await checkOutReturnable(3);
+  await shot('exe-07-outstanding');
+  await cdp.click('[data-close-type="consumption"]');
+  await sleep(400);
+  assert.equal((await outstanding()).length, 1);
+  await cdp.click('[data-close-type="waste"]');
+  await sleep(400);
+  assert.equal((await outstanding()).length, 0);
+  assert.equal(await available(), 81);
+
+  // Reconcile form: return-only fields disappear, then one tap closes it
+  await checkOutReturnable(2);
+  await cdp.click('[data-reconcile-id]');
+  await cdp.waitFor('#ret-loc');
+  await cdp.click('#disp-waste');
+  assert.equal(await cdp.eval(`return Boolean(document.querySelector('#ret-loc, #cond-intact, #ret-operator'));`), false);
+  await cdp.click('#disp-consumed');
+  await shot('exe-08-reconcile-consumed');
+  await cdp.click('#ret-close-btn');
+  await sleep(400);
+  assert.equal((await outstanding()).length, 0);
+  console.log('[PASS] Dispensed check-out, Undo, one-tap Consumed / Waste and short Reconcile form verified.');
+
+  // Scans on the other screens
+  await cdp.click('#nav-inv');
+  await scan('0002322730');
+  assert.equal(await value('#inv-search'), '0002-3227-30');
+  assert.equal(await activeId(), 'inv-search');
+  await cdp.click('#nav-checkout');
+  assert.equal((await scan('9999888877')).status, 'not_in_inventory');
+  assert.equal(await value('#co-search'), '9999888877');
+  assert.equal(await cdp.eval(`return document.getElementById('co-selected-banner').classList.contains('hidden');`), true);
+  await cdp.click('#btn-phone-scanner');
+  await cdp.waitFor('#scanner-close');
+  assert.ok((await cdp.text('#scanner-last')).includes('9999888877'));
+  await shot('exe-09-scanner-panel');
+  await scan('0002322730');
+  assert.equal(await value('#co-search'), '9999888877', 'A scan never changes the screen behind an open window');
+  await cdp.click('#scanner-close');
+  await cdp.fill('#co-search', '');
+
+  for (const [label, width, height] of [['fzm1-landscape', 853, 533], ['fzm1-portrait', 533, 853], ['narrow', 380, 640]]) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1.5, mobile: false });
+    if (label === 'fzm1-landscape') await checkOutReturnable(1);
+    for (const tab of ['checkout', 'outstanding', 'return']) {
+      if (tab === 'return') await cdp.click('[data-reconcile-id]');
+      else await cdp.click(`#nav-${tab}`);
+      await sleep(250);
+      const overflow = await cdp.eval('return document.documentElement.scrollWidth - window.innerWidth;');
+      assert.ok(overflow <= 2, `${label} ${tab} overflows by ${overflow}`);
+      await shot(`${label}-${tab}`);
+    }
+  }
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
+  assert.equal(cdp.exceptions.length, 0, cdp.exceptions.join('; '));
+  assert.equal(cdp.consoleErrors.length, 0, cdp.consoleErrors.join('; '));
+  console.log('[PASS] Phone scans fill Check Out and Stock; new screens fit FZ-M1 sizes.');
 }
 
 async function main() {
@@ -318,9 +428,18 @@ async function main() {
     `);
     await sleep(150);
 
+    // The issuing operator is no longer asked for, and the team is a fixed list
+    assert.equal(await cdp.eval(`return Boolean(document.getElementById('co-operator'));`), false, 'No Issuing Operator field');
+    assert.deepEqual(
+      await cdp.eval(`return [...document.querySelectorAll('#co-person option')].map((o) => o.value).filter(Boolean);`),
+      ['AF Provider', 'Army Medic', 'AF Technician', 'CADJ Provider']
+    );
+    assert.equal(await cdp.eval(`return document.getElementById('co-mode-dispense').getAttribute('aria-checked');`), 'true', 'Dispensed is the default');
+    await cdp.click('#co-mode-return');
+
     // Overdraw test: 250 > 100
     await cdp.fill('#co-qty', '250');
-    await cdp.fill('#co-person', 'ICU Night Team');
+    await cdp.fill('#co-person', 'Army Medic');
     await cdp.click('#co-submit-btn');
     await sleep(200);
     const modalHiddenAfterOverdraw = await cdp.eval(`return document.getElementById('modal-backdrop').classList.contains('hidden');`);
@@ -329,12 +448,10 @@ async function main() {
 
     // Valid checkout #1: 20 tablets of Amoxicillin (overdue expected date)
     await cdp.fill('#co-qty', '20');
-    await cdp.fill('#co-person', 'ICU Night Team');
+    await cdp.fill('#co-person', 'Army Medic');
     await cdp.fill('#co-dest', 'Bed 4 Trauma');
     await cdp.fill('#co-exp-date', '2025-12-01');
-    await cdp.fill('#co-operator', 'Nurse Taylor');
     await cdp.click('#co-submit-btn');
-    await cdp.click('#modal-confirm-checkout');
     await cdp.waitFor('#out-list');
     assert.ok((await cdp.text('#out-list')).includes('OVERDUE'), 'Overdue badge shown for past expected return date');
 
@@ -347,9 +464,8 @@ async function main() {
     `);
     await sleep(150);
     await cdp.fill('#co-qty', '4');
-    await cdp.fill('#co-person', 'ER Pod 2');
+    await cdp.fill('#co-person', 'AF Technician');
     await cdp.click('#co-submit-btn');
-    await cdp.click('#modal-confirm-checkout');
     await cdp.waitFor('#out-list');
 
     // Valid checkout #3: 5 tablets of Amoxicillin (will be reversed later!)
@@ -361,18 +477,17 @@ async function main() {
     `);
     await sleep(150);
     await cdp.fill('#co-qty', '5');
-    await cdp.fill('#co-person', 'Test Reversal Team');
+    await cdp.fill('#co-person', 'CADJ Provider');
     await cdp.click('#co-submit-btn');
-    await cdp.click('#modal-confirm-checkout');
     await cdp.waitFor('#out-list');
 
     assert.equal(await cdp.text('#badge-outstanding'), '3', 'Outstanding badge should show 3');
     console.log('[PASS] Check-Out flow, overdraw prevention, overdue detection, and sidebar badge verified.');
 
-    // 4. Reconcile ICU Night Team via Outstanding -> Return screen
+    // 4. Reconcile Army Medic via Outstanding -> Return screen
     await cdp.eval(`
       const cards = [...document.querySelectorAll('#out-list .card')];
-      const icuCard = cards.find(c => c.textContent.includes('ICU Night Team'));
+      const icuCard = cards.find(c => c.textContent.includes('Army Medic'));
       icuCard.querySelector('[data-reconcile-id]').click();
     `);
     await cdp.waitFor('#ret-qty');
@@ -388,7 +503,7 @@ async function main() {
 
     // Account 10 as consumed
     await cdp.eval(`
-      const icuCard = [...document.querySelectorAll('#out-list .card')].find(c => c.textContent.includes('ICU Night Team'));
+      const icuCard = [...document.querySelectorAll('#out-list .card')].find(c => c.textContent.includes('Army Medic'));
       icuCard.querySelector('[data-reconcile-id]').click();
     `);
     await cdp.waitFor('#tab-mode-account');
@@ -403,7 +518,7 @@ async function main() {
 
     // Return remaining 2 as usable + damaged -> MUST AUTO-QUARANTINE!
     await cdp.eval(`
-      const icuCard = [...document.querySelectorAll('#out-list .card')].find(c => c.textContent.includes('ICU Night Team'));
+      const icuCard = [...document.querySelectorAll('#out-list .card')].find(c => c.textContent.includes('Army Medic'));
       icuCard.querySelector('[data-reconcile-id]').click();
     `);
     await cdp.waitFor('#ret-qty');
@@ -414,7 +529,7 @@ async function main() {
     await cdp.click('#ret-submit-btn');
     await cdp.click('#modal-confirm-return');
     await cdp.waitFor('#out-list');
-    assert.ok(!(await cdp.text('#out-list')).includes('ICU Night Team'), 'ICU Night Team checkout should now be CLOSED');
+    assert.ok(!(await cdp.text('#out-list')).includes('Army Medic'), 'Army Medic checkout should now be CLOSED');
 
     // Return 4 Expired Epinephrine as usable + intact -> MUST AUTO-QUARANTINE (expired)!
     await cdp.eval(`
@@ -464,12 +579,12 @@ async function main() {
     await cdp.click('#modal-close-x');
     console.log('[PASS] Audit-protected deletion blocked cleanly in UI.');
 
-    // 6. Audit Ledger & Reversal of Test Reversal Team checkout (5 tablets)
+    // 6. Audit Ledger & Reversal of CADJ Provider checkout (5 tablets)
     await cdp.click('#nav-history');
     await cdp.waitFor('#hist-list');
     await cdp.eval(`
-      const card = [...document.querySelectorAll('#hist-list .card')].find(c => c.textContent.includes('Test Reversal Team'));
-      if (!card) throw new Error('Test Reversal Team event not found');
+      const card = [...document.querySelectorAll('#hist-list .card')].find(c => c.textContent.includes('CADJ Provider'));
+      if (!card) throw new Error('CADJ Provider event not found');
       card.querySelector('[data-reverse-id]').click();
     `);
     await cdp.waitFor('#rev-reason');
@@ -577,6 +692,7 @@ async function main() {
     assert.equal(session.cdp.exceptions.length, 0, 'Zero JS exceptions on restart');
     console.log('[PASS] Full restart persistence verified across EXE close & relaunch.');
 
+    await verifyDispenseAndScan(session, screenshotDir);
     await stopExe(session.child, session.cdp);
     session = null;
     console.log('=== ALL WINDOWS EXE E2E TESTS PASSED AT 100% EFFECTIVENESS ===');

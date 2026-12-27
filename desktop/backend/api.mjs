@@ -21,6 +21,7 @@ import {
   processCheckout,
   processReturn,
   processReconciliation,
+  closeOutstandingLine,
   processUnlinkedReturn,
   processReversal,
   getLineItemTallies,
@@ -28,12 +29,14 @@ import {
   listOutstandingCheckouts,
   listInventoryEvents,
   listQuarantineStock,
+  RECEIVING_TEAMS,
 } from '../core/ledger.js';
 import {
   extractNdcDigits,
   productNdcCandidates,
   packageNdcCandidates,
   lookupDrug,
+  parseGs1,
 } from '../core/ndc.js';
 import {
   FDA_DB_VERSION,
@@ -41,6 +44,7 @@ import {
   FDA_DB_PRODUCT_COUNT,
   FDA_DB_PACKAGE_COUNT,
 } from '../core/fdaDbInfo.js';
+import { resolveScan } from './scan-match.mjs';
 import {
   buildInventoryBalancesCsv,
   buildMovementHistoryCsv,
@@ -85,6 +89,7 @@ export async function createMedInventoryService(dbFilePath, options = {}) {
         platform: process.platform,
         arch: process.arch,
         version: APP_VERSION,
+        receivingTeams: RECEIVING_TEAMS,
         offlineFda: {
           available: !!fdaDbPath && fs.existsSync(fdaDbPath),
           version: FDA_DB_VERSION,
@@ -198,6 +203,13 @@ export async function createMedInventoryService(dbFilePath, options = {}) {
       }
 
       if (drug) {
+        const gs1 = parseGs1(code);
+        if (gs1) {
+          // Store the reusable product code, not the single-package string with its serial number
+          drug.barcode = gs1.gtin;
+          drug.lot_number = gs1.lot_number;
+          drug.expiry_date = gs1.expiry_date;
+        }
         const existing = drug.ndc ? await findByNdc(db, drug.ndc) : null;
         return {
           found: true,
@@ -279,6 +291,18 @@ export async function createMedInventoryService(dbFilePath, options = {}) {
         ...payload,
         operation_id: payload.operation_id || generateId('op_rec'),
       });
+    },
+
+    async closeOutstandingLine(payload) {
+      return closeOutstandingLine(db, {
+        ...payload,
+        operation_id: payload.operation_id || generateId('op_close'),
+      });
+    },
+
+    // Read-only: match a code sent by the Android scanner to stock on hand
+    async resolveScan(payload) {
+      return resolveScan(db, payload, { getFdaDb });
     },
 
     async processUnlinkedReturn(payload) {

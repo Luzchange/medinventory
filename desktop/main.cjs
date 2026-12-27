@@ -7,6 +7,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell, Menu, session, screen } = re
 let mainWindow = null;
 let service = null;
 let createServiceFn = null;
+let scanServer = null;
 
 function getDefaultLocalDataDir() {
   if (process.platform === 'win32') {
@@ -41,6 +42,60 @@ function writeStorageConfig(dbDir) {
     return;
   }
   fs.writeFileSync(cfgPath, JSON.stringify({ dbDir: path.resolve(dbDir) }, null, 2) + '\n', 'utf8');
+}
+
+// ---------------- Android scanner endpoint settings ----------------
+const DEFAULT_SCAN_SETTINGS = { enabled: true, port: 8765 };
+
+function getScanConfigPath() {
+  return path.join(getDefaultLocalDataDir(), 'scan-config.json');
+}
+
+function isValidPort(port) {
+  return Number.isInteger(port) && port >= 1024 && port <= 65535;
+}
+
+function readScanSettings() {
+  const cliPort = process.argv.find((a) => a.startsWith('--scan-port='));
+  if (cliPort) return { enabled: true, port: Number(cliPort.slice('--scan-port='.length)) || 0 };
+  try {
+    const saved = JSON.parse(fs.readFileSync(getScanConfigPath(), 'utf8'));
+    return {
+      enabled: saved.enabled !== false,
+      port: isValidPort(saved.port) ? saved.port : DEFAULT_SCAN_SETTINGS.port,
+    };
+  } catch {
+    return { ...DEFAULT_SCAN_SETTINGS };
+  }
+}
+
+function getScanStatus() {
+  const settings = readScanSettings();
+  return { ...settings, ...scanServer.status(), port: scanServer.status().port || settings.port };
+}
+
+async function applyScanSettings() {
+  const { enabled, port } = readScanSettings();
+  if (enabled) await scanServer.start(port);
+  else await scanServer.stop();
+  return getScanStatus();
+}
+
+async function handleConfigureScan(options = {}) {
+  const next = { ...readScanSettings(), ...options };
+  if (!isValidPort(next.port)) throw new Error('Port must be a whole number from 1024 to 65535.');
+  const cfgPath = getScanConfigPath();
+  fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+  fs.writeFileSync(cfgPath, JSON.stringify({ enabled: Boolean(next.enabled), port: next.port }, null, 2) + '\n', 'utf8');
+  return applyScanSettings();
+}
+
+// Hand a scan to the open window. Returns false when there is no window to show it in.
+function deliverScan(result) {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.webContents.send('scan:received', result);
+  return true;
 }
 
 function getCliOrEnvDbOverride() {
@@ -281,6 +336,10 @@ function buildAppMenu() {
             }
           },
         },
+        {
+          label: 'Phone Barcode Scanner...',
+          click: () => mainWindow && mainWindow.webContents.send('menu:scanner'),
+        },
         { type: 'separator' },
         { role: 'quit', label: 'Exit' },
       ],
@@ -366,11 +425,15 @@ function registerIpcHandlers() {
   ipcMain.handle('ledger:checkout', wrapIpc((payload) => service.processCheckout(payload)));
   ipcMain.handle('ledger:return', wrapIpc((payload) => service.processReturn(payload)));
   ipcMain.handle('ledger:reconcile', wrapIpc((payload) => service.processReconciliation(payload)));
+  ipcMain.handle('ledger:closeLine', wrapIpc((payload) => service.closeOutstandingLine(payload)));
   ipcMain.handle('ledger:unlinkedReturn', wrapIpc((payload) => service.processUnlinkedReturn(payload)));
   ipcMain.handle('ledger:reversal', wrapIpc((payload) => service.processReversal(payload)));
   ipcMain.handle('ledger:outstanding', wrapIpc((search) => service.listOutstanding(search)));
   ipcMain.handle('ledger:events', wrapIpc((options) => service.listEvents(options)));
   ipcMain.handle('ledger:quarantine', wrapIpc((search) => service.listQuarantine(search)));
+
+  ipcMain.handle('scan:status', wrapIpc(() => getScanStatus()));
+  ipcMain.handle('scan:configure', wrapIpc((options) => handleConfigureScan(options)));
 
   ipcMain.handle('csv:export', wrapIpc((type, options) => handleExportCsv(type, options)));
 }
@@ -480,9 +543,18 @@ if (!gotLock) {
     createServiceFn = createMedInventoryService;
     service = await createServiceFn(resolveDbPath());
 
+    const { createScanServer } = await import(pathToFileURL(path.join(__dirname, 'backend', 'scan-server.mjs')).href);
+    scanServer = createScanServer({
+      version: app.getVersion(),
+      resolveScan: (payload) => service.resolveScan(payload), // read `service` late: it is replaced when the storage folder changes
+      onScan: deliverScan,
+    });
+
     registerIpcHandlers();
     buildAppMenu();
     createWindow();
+    // A busy port must not stop the app; the scanner panel shows the error instead
+    await applyScanSettings();
   }).catch((err) => {
     console.error('Failed to start MedInventory:', err);
     dialog.showErrorBox('MedInventory Startup Error', err && err.stack ? err.stack : String(err));
@@ -494,6 +566,7 @@ if (!gotLock) {
   });
 
   app.on('before-quit', async () => {
+    if (scanServer) scanServer.stop();
     if (service) {
       try {
         await service.close();

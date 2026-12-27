@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
 import { getDb } from '../db';
-import { listOutstandingCheckouts, processReturn, processReconciliation, generateId } from '../ledger';
+import { listOutstandingCheckouts, processReturn, processReconciliation, closeOutstandingLine, generateId } from '../ledger';
 import { c } from '../theme';
 
 export default function ReturnScreen({ onCompleted, onCancel, preselectedCheckoutId }) {
@@ -16,7 +16,7 @@ export default function ReturnScreen({ onCompleted, onCancel, preselectedCheckou
 
   // Return fields
   const [returnQty, setReturnQty] = useState('');
-  const [disposition, setDisposition] = useState('usable'); // 'usable' | 'quarantined'
+  const [disposition, setDisposition] = useState('usable'); // 'consumption' | 'waste' | 'usable' | 'quarantined'
   const [condition, setCondition] = useState('intact'); // 'intact' | 'opened' | 'damaged' | 'compromised'
   const [returnReason, setReturnReason] = useState('');
   const [returnLoc, setReturnLoc] = useState('');
@@ -35,7 +35,10 @@ export default function ReturnScreen({ onCompleted, onCancel, preselectedCheckou
       setOutstandingList(list);
       if (preselectedCheckoutId) {
         const match = list.find(l => l.checkout_id === preselectedCheckoutId);
-        if (match) setSelectedItem(match);
+        if (match) {
+          setSelectedItem(match);
+          setReturnQty(String(match.outstanding));
+        }
       }
     } finally {
       setLoading(false);
@@ -45,6 +48,32 @@ export default function ReturnScreen({ onCompleted, onCancel, preselectedCheckou
   useEffect(() => {
     loadOutstanding();
   }, [search]);
+
+  // Consumed and waste/loss close straight away: nothing is coming back to inspect or shelve
+  const willNotReturn = disposition === 'consumption' || disposition === 'waste';
+  const handleCloseSubmit = async () => {
+    const qty = Number(returnQty);
+    if (!Number.isInteger(qty) || qty <= 0 || qty > selectedItem.outstanding) {
+      Alert.alert('Invalid Quantity', `Enter a whole number from 1 to ${selectedItem.outstanding}.`);
+      return;
+    }
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      await closeOutstandingLine(await getDb(), {
+        checkout_id: selectedItem.checkout_id,
+        checkout_line_id: selectedItem.line_id,
+        type: disposition,
+        quantity: qty,
+        reason: returnReason,
+      });
+      onCompleted && onCompleted();
+    } catch (e) {
+      Alert.alert('Failed', e.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const handleReturnSubmit = async () => {
     if (!selectedItem) {
@@ -265,8 +294,20 @@ export default function ReturnScreen({ onCompleted, onCancel, preselectedCheckou
           {mode === 'return' ? (
             /* RETURN FLOW */
             <View>
-              <Text style={s.sectionHeader}>3. Return Disposition & Condition</Text>
+              <Text style={s.sectionHeader}>3. Disposition</Text>
               <View style={s.pillRow}>
+                <TouchableOpacity
+                  style={[s.pill, disposition === 'consumption' && s.pillActive]}
+                  onPress={() => setDisposition('consumption')}
+                >
+                  <Text style={[s.pillT, disposition === 'consumption' && s.pillTActive]}>Consumed / Dispensed</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[s.pill, disposition === 'waste' && s.pillDanger]}
+                  onPress={() => setDisposition('waste')}
+                >
+                  <Text style={[s.pillT, disposition === 'waste' && s.pillTActive]}>Waste / Loss</Text>
+                </TouchableOpacity>
                 <TouchableOpacity
                   style={[s.pill, disposition === 'usable' && s.pillOk]}
                   onPress={() => setDisposition('usable')}
@@ -281,6 +322,8 @@ export default function ReturnScreen({ onCompleted, onCancel, preselectedCheckou
                 </TouchableOpacity>
               </View>
 
+              {!willNotReturn && (
+              <>
               <Text style={s.label}>Container / Package Condition</Text>
               <View style={s.pillRow}>
                 {['intact', 'opened', 'damaged', 'compromised'].map(cond => (
@@ -301,6 +344,8 @@ export default function ReturnScreen({ onCompleted, onCancel, preselectedCheckou
                 value={returnLoc}
                 onChangeText={setReturnLoc}
               />
+              </>
+              )}
 
               <Text style={s.label}>Notes / Reason</Text>
               <TextInput
@@ -311,12 +356,16 @@ export default function ReturnScreen({ onCompleted, onCancel, preselectedCheckou
               />
 
               <TouchableOpacity
-                style={[s.submitBtn, { backgroundColor: disposition === 'usable' ? c.ok : c.warn }]}
-                onPress={handleReturnSubmit}
+                style={[s.submitBtn, { backgroundColor: willNotReturn ? c.primary : disposition === 'usable' ? c.ok : c.warn }]}
+                onPress={willNotReturn ? handleCloseSubmit : handleReturnSubmit}
                 disabled={submitting}
               >
                 <Text style={s.submitBtnT}>
-                  {submitting ? 'Processing...' : `Confirm ${disposition === 'usable' ? 'Usable Restock' : 'Quarantined Return'}`}
+                  {submitting
+                    ? 'Processing...'
+                    : willNotReturn
+                      ? `Close as ${disposition === 'waste' ? 'Waste / Loss' : 'Consumed / Dispensed'}`
+                      : `Confirm ${disposition === 'usable' ? 'Usable Restock' : 'Quarantined Return'}`}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -408,6 +457,7 @@ const s = StyleSheet.create({
   pill: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: '#EDF2F7' },
   pillActive: { backgroundColor: c.primary },
   pillOk: { backgroundColor: c.ok },
+  pillDanger: { backgroundColor: c.danger },
   pillWarn: { backgroundColor: c.warn },
   pillT: { fontSize: 12, fontWeight: '600', color: c.text },
   pillTActive: { color: '#fff' },
