@@ -46,6 +46,7 @@ import {
   FDA_DB_PRODUCT_COUNT,
   FDA_DB_PACKAGE_COUNT,
 } from '../core/fdaDbInfo.js';
+import { startCount, saveCountLine, finishCount, getOpenCount, listFinishedCounts } from './count.mjs';
 import { resolveScan } from './scan-match.mjs';
 import { applyImport, decodeImportFile, previewImport } from './import.mjs';
 import {
@@ -54,6 +55,7 @@ import {
   buildOutstandingCheckoutsCsv,
   buildLocalCodesCsv,
   buildCustodyLogCsv,
+  buildInventoryCountCsv,
   writeCsvFile,
 } from './csv.mjs';
 
@@ -320,6 +322,14 @@ export async function createMedInventoryService(dbFilePath, options = {}) {
       return applyImport(db, plan, picks, options);
     },
 
+    // Inventory counts
+    async getCounts() {
+      return { open: await getOpenCount(db), finished: await listFinishedCounts(db) };
+    },
+    async startCount(who) { return startCount(db, who); },
+    async saveCountLine(payload, who) { return saveCountLine(db, payload, who); },
+    async finishCount(id, who) { return finishCount(db, id, who); },
+
     // Ledger Operations
     async getDashboard(options = {}) {
       return getInventoryDashboard(db, options);
@@ -398,6 +408,7 @@ export async function createMedInventoryService(dbFilePath, options = {}) {
       if (type === 'outstanding') return buildOutstandingCheckoutsCsv(db);
       if (type === 'history') return buildMovementHistoryCsv(db, filters);
       if (type === 'local_codes') return buildLocalCodesCsv(db);
+      if (type === 'count') return buildInventoryCountCsv(db, filters);
       if (type === 'custody') return buildCustodyLogCsv(db);
       throw new Error(`Unknown export report type: ${type}`);
     },

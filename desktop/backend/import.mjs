@@ -99,8 +99,8 @@ export function readRecords(content) {
   if (!rows.length) throw new Error('This file is empty.');
 
   const header = rows[0].cells.map(plain);
-  if (header.some((h) => ['eventid', 'checkoutid', 'loggedat', 'codetype'].includes(h))) {
-    throw new Error('This export is a history, check-out or saved-barcode list, not stock. Use Export CSV on the On-Hand Stock tab.');
+  if (header.some((h) => ['eventid', 'checkoutid', 'loggedat', 'codetype', 'countid'].includes(h))) {
+    throw new Error('This export is a history, count, check-out or saved-barcode list, not stock. Use Export CSV on the On-Hand Stock tab.');
   }
   const columns = header.map((h) => COLUMN_OF.get(h));
   const hasHeader = ['name', 'brand_name', 'generic_name', 'ndc', 'barcode'].some((c) => columns.includes(c));

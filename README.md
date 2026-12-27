@@ -40,8 +40,8 @@ A standalone Windows desktop app lives in `desktop/` and shares the authoritativ
     npm run build:win
 
 Outputs:
-- `desktop/dist/MedInventory-1.4.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
-- `desktop/dist/MedInventory-1.4.0-Windows-Portable.exe` (single-file zero-install portable executable)
+- `desktop/dist/MedInventory-1.5.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
+- `desktop/dist/MedInventory-1.5.0-Windows-Portable.exe` (single-file zero-install portable executable)
 - `desktop/dist/win-unpacked/MedInventory.exe` (unpacked fast-launch executable)
 
 Data is stored strictly locally on the device in `%LOCALAPPDATA%\MedInventory\medinventory.db` by default (never roaming profiles), and can be changed anytime inside the app via the header storage chip, **About → Change Storage Folder…**, or **File → Change Local Storage Folder…** (or `--db-path=<path>`). Run verification tests with `npm test` and `node tests/test_exe_e2e.mjs dist/win-unpacked/MedInventory.exe`.
@@ -77,6 +77,21 @@ Before importing:
 - Ticked lines are saved together: if one fails, none are added. Each is recorded in **Ledger → Sign-Ins & Edits** under the signed-in member.
 
 Format barcode columns as **Text** in a spreadsheet, or it may shorten the numbers. Up to 5,000 rows per file.
+
+## Counting Inventory and Emailing Reports (v1.5.0)
+
+**Stock → Count** records who counted each medication, even when the count matches.
+
+1. Sign in, open **Count** and tap **Start Inventory Count**.
+2. Scan or find each medication, enter what is on the shelf and tap **Save**. Leave out quarantined stock.
+3. If the number differs, choose **Save, Keep Record**, **Change Stock**, or **Count Again**. Stock changes only when you choose to change it.
+4. Tap **Finish Count**. Stock nobody counted is listed as `Not counted`, and a finished count cannot be changed.
+
+**Export CSV** on a finished count lists each medication with `counted_by`, `id_check`, `counted_at`, `quantity_on_record`, `difference` and `result`. Recounts stay in the report as `Counted again`. The stock export also shows the last counted quantity, who counted it and when.
+
+**Email** on a finished count or the On-Hand tab saves the report in `Documents\MedInventory Reports`. Tap **Open Gmail Draft**, then **Show File**, drag the file onto the draft, add the recipient and send. Gmail links cannot attach files, and the app stores no email password. Check that your unit allows these reports to be sent by email.
+
+Version 1.5.0 adds two tables and changes no existing records.
 
 ## Signing In with an ID Card (v1.3.0)
 

@@ -30,6 +30,16 @@ contextBridge.exposeInMainWorld('medInventory', {
     open: () => invoke('import:open'),
     apply: (payload) => invoke('import:apply', payload),
   },
+  counts: {
+    list: () => invoke('count:list'),
+    start: () => invoke('count:start'),
+    save: (payload) => invoke('count:save', payload),
+    finish: (id) => invoke('count:finish', id),
+  },
+  email: {
+    prepare: (type, filters = {}) => invoke('email:prepare', type, filters),
+    openDraft: () => invoke('email:openDraft'),
+  },
   codes: {
     list: (search = '') => invoke('codes:list', search),
     find: (codeValue) => invoke('codes:find', codeValue),

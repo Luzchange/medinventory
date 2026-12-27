@@ -641,10 +641,11 @@
     const found = scan.status === 'matched';
     const term = scanSearchTerm(scan);
     if (state.tab === 'inv') {
-      state.invSubTab = 'onhand';
+      if (state.invSubTab !== 'count') state.invSubTab = 'onhand';
       state.invSearch = term;
       await renderActiveScreen();
-      document.getElementById('inv-search').focus();
+      const line = found && document.querySelector(`[data-count-med="${Number(scan.matches[0].id)}"] [data-counted]`);
+      (line || document.getElementById('inv-search')).focus();
     } else if (state.tab === 'outstanding') {
       state.outSearch = term;
       await renderActiveScreen();
@@ -955,6 +956,35 @@
     } catch (err) {
       showToast(`Export note: ${err.message}`, 'warn');
     }
+  }
+
+  // Saves a report, then walks through sending it from Gmail in the browser
+  async function runEmailReport(type, filters = {}) {
+    let report;
+    try {
+      report = await api.email.prepare(type, filters);
+    } catch (err) {
+      showToast(err.message, 'warn');
+      return;
+    }
+    openModal({
+      title: 'Email This Report',
+      bodyHtml: `
+        <p style="margin-top:0">Saved as <strong id="email-file">${esc(report.filename)}</strong> in Documents, MedInventory Reports.</p>
+        <ol class="email-steps">
+          <li><button class="btn btn-primary btn-sm" id="email-open">Open Gmail Draft</button><div class="item-sub">Opens in your browser. Sign in to Gmail if it asks.</div></li>
+          <li><button class="btn btn-outline btn-sm" id="email-show">Show File</button><div class="item-sub">Drag the highlighted file onto the draft, or use the paperclip in Gmail.</div></li>
+          <li>Add the recipient, check that the file is attached, and press Send in Gmail.</li>
+        </ol>
+        <div class="import-warning" style="margin-bottom:0">The report can include staff names. Send it only to people allowed to have it.</div>
+      `,
+      buttons: [{ label: 'Done', cls: 'btn-ghost', id: 'email-done' }],
+      onMount: (bodyEl) => {
+        const run = (id, fn) => bodyEl.querySelector(id).addEventListener('click', () => fn().catch((err) => showToast(err.message, 'error')));
+        run('#email-open', () => api.email.openDraft());
+        run('#email-show', () => api.app.showInFolder(report.path));
+      },
+    });
   }
 
   // Preview a file of already-scanned medications, then add the ticked lines to stock
@@ -2180,9 +2210,11 @@
           ${state.invSubTab === 'localcodes'
             ? `<button class="btn btn-primary" id="inv-add-local-code-btn">+ Register Local QR / Barcode</button>
                <button class="btn btn-outline" id="inv-export-codes-btn">Export Codes CSV</button>`
+            : state.invSubTab === 'count' ? '<span id="count-actions"></span>'
             : `<button class="btn btn-primary" id="inv-add-btn">+ Scan / Add Medication</button>
                <button class="btn btn-outline" id="inv-import-btn">Import Scanned List</button>
-               <button class="btn btn-outline" id="inv-export-btn">Export CSV</button>`}
+               <button class="btn btn-outline" id="inv-export-btn">Export CSV</button>
+               <button class="btn btn-outline" id="inv-email-btn">Email</button>`}
         </div>
       </div>
 
@@ -2190,6 +2222,7 @@
         <div class="segment-bar" style="margin-bottom:0">
           <button class="segment-btn ${state.invSubTab === 'onhand' ? 'active' : ''}" id="inv-tab-onhand">📦 On-Hand Stock</button>
           <button class="segment-btn ${state.invSubTab === 'quarantine' ? 'active' : ''}" id="inv-tab-quarantine">⚠️ Quarantined</button>
+          <button class="segment-btn ${state.invSubTab === 'count' ? 'active' : ''}" id="inv-tab-count">📝 Count</button>
           <button class="segment-btn ${state.invSubTab === 'localcodes' ? 'active' : ''}" id="inv-tab-localcodes">🏷️ Local QR / Barcodes</button>
         </div>
         <input type="text" class="input search-flex" style="max-width:420px" id="inv-search" placeholder="${state.invSubTab === 'localcodes' ? 'Search QR/barcode value, label, drug, lot...' : 'Search name, NDC, lot, location, QR/barcode...'}" value="${esc(state.invSearch)}" />
@@ -2315,7 +2348,132 @@
       });
     }
 
+    // ---- Inventory count ----
+    const localTime = (utc) => new Date(`${utc.replace(' ', 'T')}Z`).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+
+    async function saveCount(count, med, counted, extra = {}) {
+      try {
+        const res = await api.counts.save({ count_id: count.id, medication_id: med.id, expected: med.quantity, counted, ...extra });
+        showToast(res.matches ? 'Count matches the record.' : res.corrected ? `Difference saved. Stock is now ${counted}.` : 'Difference saved. Stock was not changed.', res.matches ? 'ok' : 'warn');
+      } catch (err) {
+        showToast(err.message, 'error');
+        return false;
+      }
+      state.invSearch = searchEl.value = '';
+      await loadList();
+      const next = listEl.querySelector('[data-counted]');
+      if (next) next.focus();
+      return true;
+    }
+
+    function openDifference(count, med, counted) {
+      openModal({
+        title: 'Count Does Not Match',
+        bodyHtml: `
+          <div class="banner banner-danger"><strong>${esc(med.brand_name || med.generic_name || med.ndc)}</strong>: counted ${counted}, record says ${med.quantity} ${esc(med.stock_unit)}
+            (${counted < med.quantity ? `${med.quantity - counted} short` : `${counted - med.quantity} over`}).</div>
+          <p class="item-sub">Check what is checked out or quarantined before changing the record. Either choice is saved with your name.</p>
+          <div class="field"><label class="label" for="count-note">Note (optional)</label>
+            <input type="text" class="input" id="count-note" maxlength="300" placeholder="e.g. recounted twice, broken vial found" /></div>
+        `,
+        buttons: [
+          { label: 'Count Again', cls: 'btn-ghost', id: 'count-cancel' },
+          { label: `Change Stock to ${counted}`, cls: 'btn-outline', id: 'count-correct', onClick: (b) => saveCount(count, med, counted, { correct: true, note: b.querySelector('#count-note').value }) },
+          { label: 'Save, Keep Record', cls: 'btn-primary', id: 'count-keep', onClick: (b) => saveCount(count, med, counted, { note: b.querySelector('#count-note').value }) },
+        ],
+      });
+    }
+
+    async function loadCount() {
+      const [{ open, finished }, rows] = [await api.counts.list(), await api.meds.list(state.invSearch)];
+      const actions = main.querySelector('#count-actions');
+      if (!open) {
+        actions.innerHTML = '<button class="btn btn-primary" id="count-start">Start Inventory Count</button>';
+        actions.firstChild.addEventListener('click', async () => {
+          try { await api.counts.start(); } catch (err) { return showToast(err.message, 'warn'); }
+          await loadList();
+        });
+        listEl.innerHTML = !finished.length
+          ? '<div class="empty-state">No inventory counts yet. A count records who checked each medication, when, and whether it matched.</div>'
+          : finished.map((c) => `
+            <div class="card count-done">
+              <div><div class="item-title">Count ${c.id}: ${esc(localTime(c.finished_at))}</div>
+                <div class="item-sub">Started by ${esc(c.started_by)}, finished by ${esc(c.finished_by)}</div>
+                <div class="item-sub">${c.counted} counted · ${c.differences} ${c.differences === 1 ? 'difference' : 'differences'} · ${c.not_counted} not counted</div></div>
+              <div class="btn-row"><button class="btn btn-outline btn-sm" data-count-export="${c.id}">Export CSV</button><button class="btn btn-outline btn-sm" data-count-email="${c.id}">Email</button></div>
+            </div>`).join('');
+        listEl.querySelectorAll('[data-count-export]').forEach((b) => b.addEventListener('click', () => runCsvExport('count', { countId: Number(b.dataset.countExport) })));
+        listEl.querySelectorAll('[data-count-email]').forEach((b) => b.addEventListener('click', () => runEmailReport('count', { countId: Number(b.dataset.countEmail) })));
+        return;
+      }
+
+      const lines = new Map(open.lines.map((l) => [l.medication_id, l]));
+      const all = state.invSearch ? await api.meds.list('') : rows;
+      const left = all.filter((m) => m.quantity > 0 && !lines.has(m.id)).length;
+      const differ = open.lines.filter((l) => l.result !== 'Matches').length;
+      actions.innerHTML = '<button class="btn btn-primary" id="count-finish">Finish Count</button>';
+      actions.firstChild.addEventListener('click', () => openModal({
+        title: 'Finish Inventory Count',
+        bodyHtml: `<p style="margin:0">${open.lines.length} counted, ${differ} ${differ === 1 ? 'difference' : 'differences'}. ${left ? `<strong>${left} not counted.</strong> The report will list ${left === 1 ? 'it' : 'them'} as not counted.` : 'Everything in stock was counted.'} A finished count cannot be changed.</p>`,
+        buttons: [
+          { label: 'Keep Counting', cls: 'btn-ghost' },
+          { label: 'Finish Count', cls: 'btn-primary', id: 'count-finish-confirm', onClick: async () => {
+            try { await api.counts.finish(open.id); } catch (err) { showToast(err.message, 'warn'); return false; }
+            state.invSearch = searchEl.value = '';
+            await loadList();
+          } },
+        ],
+      }));
+
+      const ordered = [...rows.filter((m) => !lines.has(m.id)), ...rows.filter((m) => lines.has(m.id))];
+      listEl.innerHTML = `
+        <div class="count-progress" id="count-progress"><strong>${open.lines.length} counted, ${left} left</strong>${differ ? `, ${differ} ${differ === 1 ? 'difference' : 'differences'}` : ''}. Started ${esc(localTime(open.started_at))} by ${esc(open.started_by)}.
+          <div class="item-sub">Scan or find each medication, count what is on the shelf, and save. Leave out quarantined stock.</div></div>
+        ${!ordered.length ? '<div class="empty-state">No medication matches this search.</div>' : `
+        <div class="card" style="padding:0; overflow:hidden"><table class="data-table count-table">
+          <thead><tr><th>Medication</th><th>Lot &amp; Location</th><th style="text-align:right">On Record</th><th>Counted</th></tr></thead>
+          <tbody>${ordered.map((m) => {
+            const l = lines.get(m.id);
+            const name = m.brand_name || m.generic_name || m.ndc;
+            return `<tr data-count-med="${m.id}">
+              <td data-label="Medication"><strong>${esc(name)}</strong><div class="item-sub">${esc(m.strength || '')}</div></td>
+              <td data-label="Lot &amp; Location"><div>Lot: ${esc(m.lot_number || 'N/A')}</div><div class="item-sub">${esc(m.location || 'No location')}</div></td>
+              <td data-label="On Record" style="text-align:right">${m.quantity} ${esc(m.stock_unit)}</td>
+              <td data-label="Counted">${l
+                ? `<div><span class="badge ${l.result === 'Matches' ? 'badge-ok' : 'badge-danger'}">${l.counted} · ${esc(l.result)}</span> <button class="btn btn-ghost btn-sm" data-recount>Count Again</button></div><div class="item-sub">${l.result === 'Matches' ? '' : `Record said ${l.expected}${l.corrected ? ', stock changed' : ', stock not changed'}. `}${esc(l.counted_by)}, ${esc(localTime(l.counted_at))}</div>`
+                : countInput(name)}</td>
+            </tr>`;
+          }).join('')}</tbody></table></div>`}`;
+
+      listEl.querySelectorAll('[data-count-med]').forEach((tr) => {
+        const med = rows.find((m) => m.id === Number(tr.dataset.countMed));
+        const wire = () => {
+          const input = tr.querySelector('[data-counted]');
+          const button = tr.querySelector('[data-count-save]');
+          const save = async () => {
+            const n = input.value.trim();
+            if (!/^\d{1,7}$/.test(n)) return showToast('Enter the counted quantity as a whole number. Use 0 if none are there.', 'warn');
+            if (Number(n) !== med.quantity) return openDifference(open, med, Number(n));
+            button.disabled = true; // a second click must not record the count twice
+            if (!(await saveCount(open, med, Number(n)))) button.disabled = false;
+          };
+          button.addEventListener('click', save);
+          input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !button.disabled) save(); });
+        };
+        const again = tr.querySelector('[data-recount]');
+        if (!again) return wire();
+        again.addEventListener('click', () => {
+          again.closest('td').innerHTML = countInput(med.brand_name || med.generic_name || med.ndc);
+          wire();
+          tr.querySelector('[data-counted]').focus();
+        });
+      });
+    }
+
+    const countInput = (name) => `<div class="import-qty"><input type="number" min="0" step="1" class="input" data-counted aria-label="Counted quantity of ${esc(name)}" /><button class="btn btn-outline btn-sm" data-count-save>Save</button></div>`;
+
     async function loadList() {
+      if (state.invSubTab === 'count') return loadCount();
       if (state.invSubTab === 'localcodes') {
         const codes = await api.codes.list(state.invSearch);
         if (!codes.length) {
@@ -2515,6 +2673,10 @@
       state.invSubTab = 'quarantine';
       renderInventory(main);
     });
+    main.querySelector('#inv-tab-count').addEventListener('click', () => {
+      state.invSubTab = 'count';
+      renderInventory(main);
+    });
     main.querySelector('#inv-tab-localcodes').addEventListener('click', () => {
       state.invSubTab = 'localcodes';
       renderInventory(main);
@@ -2528,6 +2690,8 @@
     }));
     const exportBtn = main.querySelector('#inv-export-btn');
     if (exportBtn) exportBtn.addEventListener('click', () => runCsvExport('balances'));
+    const emailBtn = main.querySelector('#inv-email-btn');
+    if (emailBtn) emailBtn.addEventListener('click', () => runEmailReport('balances'));
     const addLcBtn = main.querySelector('#inv-add-local-code-btn');
     if (addLcBtn) addLcBtn.addEventListener('click', () => openLocalCodeEditorModal({}, loadList));
     const exportLcBtn = main.querySelector('#inv-export-codes-btn');
@@ -2621,7 +2785,7 @@
 
     async function loadSignIns() {
       const rows = (await api.member.log(state.histSearch)).slice(0, 300);
-      const actions = { sign_in: 'Signed in', sign_out: 'Signed out', auto_sign_out: 'Signed out (idle)', app_closed: 'Signed out (app closed)', code_added: 'Barcode added', code_edited: 'Barcode edited', code_deleted: 'Barcode deleted', stock_added: 'Stock added', stock_imported: 'Stock imported', stock_edited: 'Stock edited', stock_deleted: 'Stock deleted' };
+      const actions = { sign_in: 'Signed in', sign_out: 'Signed out', auto_sign_out: 'Signed out (idle)', app_closed: 'Signed out (app closed)', code_added: 'Barcode added', code_edited: 'Barcode edited', code_deleted: 'Barcode deleted', stock_added: 'Stock added', stock_imported: 'Stock imported', count_started: 'Count started', count_finished: 'Count finished', email_prepared: 'Report prepared for email', stock_edited: 'Stock edited', stock_deleted: 'Stock deleted' };
       const methods = { camera: 'ID scanned, this computer', phone: 'ID scanned, phone', phone_text: 'Printed name, phone', typed: 'Typed, ID not scanned' };
       listEl.innerHTML = !rows.length ? '<div class="empty-state">No entries found.</div>' : rows.map((l) => `
         <div class="card" style="margin-bottom:8px">

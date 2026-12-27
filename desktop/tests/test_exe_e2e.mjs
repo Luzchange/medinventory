@@ -413,6 +413,92 @@ async function verifyImport({ cdp }, importFile, screenshotDir) {
   console.log('[PASS] Scanned lists import after a preview; cancel, bad quantities, double clicks and repeats never change stock by accident.');
 }
 
+// Count stock by phone scan and by hand, then export and email the report
+async function verifyCount({ cdp, scanUrl }, reportDir, screenshotDir) {
+  const shot = async (name) => { if (screenshotDir) await cdp.screenshot(path.join(screenshotDir, `${name}.png`)); };
+  const meds = () => cdp.eval(`return await window.medInventory.meds.list('');`);
+  const inStock = (await meds()).filter((m) => m.quantity > 0);
+  const amox = inStock.find((m) => m.brand_name === 'Amoxicillin');
+  const beta = inStock.find((m) => m.brand_name === 'Import Beta');
+  const row = (m) => `[data-count-med="${m.id}"]`;
+
+  await cdp.click('#nav-inv');
+  await cdp.click('#inv-tab-count');
+  await cdp.click('#count-start');
+  await cdp.waitFor('#count-finish');
+  await fetch(`${scanUrl}/api/scan`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: '300023227301', source: 'camera' }) });
+  await sleep(700);
+  assert.equal(await cdp.eval(`return document.activeElement.closest('[data-count-med]')?.dataset.countMed;`), String(amox.id), 'a phone scan goes to the count box');
+
+  await cdp.fill(`${row(amox)} [data-counted]`, amox.quantity);
+  await cdp.eval(`const b = document.querySelector('${row(amox)} [data-count-save]'); b.click(); b.click();`);
+  await sleep(600);
+  assert.match(await cdp.text(row(amox)), /Matches.*DOE, JANE/s);
+  await cdp.fill(`${row(beta)} [data-counted]`, beta.quantity - 1);
+  await cdp.click(`${row(beta)} [data-count-save]`);
+  await cdp.waitFor('#count-keep');
+  await shot('count-difference');
+  await cdp.click('#count-keep');
+  await sleep(500);
+  assert.equal((await meds()).find((m) => m.id === beta.id).quantity, beta.quantity, 'keeping the record leaves stock alone');
+  await cdp.click(`${row(beta)} [data-recount]`);
+  await cdp.fill(`${row(beta)} [data-counted]`, beta.quantity - 1);
+  await cdp.click(`${row(beta)} [data-count-save]`);
+  await cdp.click('#count-correct');
+  await sleep(500);
+  assert.equal((await meds()).find((m) => m.id === beta.id).quantity, beta.quantity - 1);
+  assert.match(await cdp.text('#count-progress'), new RegExp(`2 counted, ${inStock.length - 2} left, 1 difference`));
+
+  const layouts = async (label, selector) => {
+    for (const [size, width, height] of [['tablet', 853, 533], ['narrow', 380, 640]]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1.5, mobile: false });
+      await sleep(250);
+      const over = await cdp.eval(`return Math.max(document.documentElement.scrollWidth - window.innerWidth, ...[...document.querySelectorAll('${selector}')].map((e) => e.getBoundingClientRect().right - window.innerWidth));`);
+      assert.ok(over <= 1, `${label} must fit ${size} (${over})`);
+      await shot(`${label}-${size}`);
+    }
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await sleep(150);
+  };
+  await shot('count-open');
+  await layouts('count', '.count-table button, .count-table input, #count-finish');
+  await cdp.click('#count-finish');
+  await cdp.click('#count-finish-confirm');
+  await cdp.waitFor('[data-count-email]');
+  await shot('count-finished');
+
+  await cdp.click('[data-count-email]');
+  await cdp.waitFor('#email-open');
+  const filename = await cdp.text('#email-file');
+  const csv = fs.readFileSync(path.join(reportDir, filename), 'utf8');
+  assert.match(csv, /Amoxicillin.*Matches.*DOE, JANE/);
+  assert.match(csv, /Not counted/);
+  const link = new URL((await cdp.eval('return await window.medInventory.email.openDraft();')).url);
+  assert.equal(link.origin + link.pathname, 'https://mail.google.com/mail/');
+  assert.ok(link.searchParams.get('body').includes(filename));
+  assert.ok(!/DOE|Amoxicillin/.test(decodeURIComponent(link.href)), 'no names or medications in the link');
+  await shot('email');
+  await layouts('email', '#email-open, #email-show, #email-done');
+  await cdp.click('#email-done');
+  assert.match(await cdp.eval(`return await window.medInventory.email.prepare('custody').then(() => '', (e) => e.message);`), /Only the stock/);
+
+  await cdp.click('#inv-tab-onhand');
+  await shot('stock-buttons');
+  await layouts('stock', '.page-header button');
+  await cdp.click('#inv-email-btn');
+  await cdp.waitFor('#email-file');
+  assert.match(await cdp.text('#email-file'), /^inventory-balances-/);
+  await cdp.click('#email-done');
+
+  await cdp.eval('await window.medInventory.member.signOut();');
+  for (const call of ['counts.start()', "email.prepare('balances')"]) {
+    assert.match(await cdp.eval(`return await window.medInventory.${call}.then(() => '', (e) => e.message);`), /Sign in/);
+  }
+  assert.equal(cdp.exceptions.length, 0, cdp.exceptions.join('; '));
+  assert.equal(cdp.consoleErrors.length, 0, cdp.consoleErrors.join('; '));
+  console.log('[PASS] Inventory count names the counter, keeps or corrects differences, and its report opens in a Gmail draft.');
+}
+
 async function main() {
   const exePath = process.argv[2] || path.resolve('medinventory/desktop/dist/win-unpacked/MedInventory.exe');
   const screenshotDir = process.argv[3] || '';
@@ -427,6 +513,8 @@ async function main() {
   const userDataDir = path.join(tmpDir, 'userdata');
   const importFile = path.join(tmpDir, 'scanned.csv');
   process.env.MEDINVENTORY_IMPORT_FILE = importFile;
+  const reportDir = path.join(tmpDir, 'reports');
+  process.env.MEDINVENTORY_REPORT_DIR = reportDir;
   let session = null;
 
   try {
@@ -883,6 +971,7 @@ async function main() {
 
     await verifyDispenseAndScan(session, screenshotDir);
     await verifyImport(session, importFile, screenshotDir);
+    await verifyCount(session, reportDir, screenshotDir);
     await stopExe(session.child, session.cdp);
     session = null;
     console.log('=== ALL WINDOWS EXE E2E TESTS PASSED AT 100% EFFECTIVENESS ===');
