@@ -302,6 +302,9 @@ async function verifyPhoneId({ cdp, scanUrl }, screenshotDir) {
   };
   await cdp.waitFor('#id-name');
   await sleep(700);
+  assert.equal((await cdp.eval(`return (await window.medInventory.member.log(''))[0].action;`)), 'app_closed', 'closing the app logs the sign-out');
+  const blocked = await fetch(`${scanUrl}/api/scan`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: '1TOU3KKS0UG0CTLAAA' }) });
+  assert.equal(blocked.ok, false, 'an ID sent as a medication scan is refused');
   if (!process.env.MEDINV_E2E_CAMERA) await shot('id-signin');
   assert.equal(await cdp.text('#btn-member'), 'Sign In');
   const nurse = { card: 'CAC', name: 'DOE, JANE A', rank: 'CPT', id_last4: '7788', read: 'barcode' };
@@ -362,6 +365,9 @@ async function main() {
     await cdp.waitFor('#id-name');
     const refused = await cdp.eval(`return await window.medInventory.meds.add({ brand_name: 'X', quantity: 1 }).then(() => '', (e) => e.message);`);
     assert.match(refused, /Sign in/);
+    for (const call of [`save({ code_value: 'X1', label: 'x' })`, 'delete(1)']) {
+      assert.match(await cdp.eval(`return await window.medInventory.codes.${call}.then(() => '', (e) => e.message);`), /Sign in/);
+    }
     if (process.env.MEDINV_E2E_CAMERA) {
       const until = Date.now() + 30000;
       while (!(await cdp.eval(`return document.getElementById('id-name').value;`)) && Date.now() < until) await sleep(200);
@@ -373,6 +379,42 @@ async function main() {
     await cdp.click('#id-confirm');
     assert.match(await cdp.text('#btn-member'), /SMITH, JOHN H$/);
     console.log(`[PASS] Stock is locked until sign-in; signed in by ${process.env.MEDINV_E2E_CAMERA ? 'camera' : 'typed name'}.`);
+
+    // 0b. An ID never gets into medication lookup, by camera or by a USB scanner
+    const idText = `NTOU3KKS0UG0CTL${'John'.padEnd(20)}${'Smith'.padEnd(26)}AQ8UAA01${'PVT'.padEnd(6)}ME01B8SVBK008H`;
+    await cdp.click('#nav-scan');
+    await sleep(200);
+    if (process.env.MEDINV_E2E_CAMERA) {
+      await cdp.click('#webcam-toggle-btn');
+      await sleep(6000);
+      assert.equal(await cdp.text('#webcam-toggle-btn'), 'Stop Camera', 'the medication camera runs but reads nothing from an ID');
+      assert.equal(await cdp.eval(`return document.getElementById('scan-barcode-input').value;`), '');
+      await cdp.click('#webcam-toggle-btn');
+    }
+    await cdp.fill('#scan-barcode-input', idText);
+    await cdp.eval(`document.getElementById('scan-barcode-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));`);
+    await sleep(300);
+    assert.equal(await cdp.eval(`return document.getElementById('scan-barcode-input').value;`), '');
+    assert.ok(await cdp.eval(`return document.body.innerText.includes('This is an ID card') && !document.body.innerText.includes('UG0CTL');`));
+    await cdp.click('#nav-dash');
+
+    // Edits record old and new values
+    const edits = JSON.parse(await cdp.eval(`
+      const { meds, codes, member } = window.medInventory;
+      const { id } = await meds.add({ brand_name: 'Probe', quantity: 5, lot_number: 'A1', expiry_date: '2029-01-01' });
+      const row = (await meds.list('Probe'))[0];
+      await meds.update(id, row);
+      await meds.update(id, { ...row, lot_number: 'B2', expiry_date: '2031-01-01' });
+      await meds.delete(id);
+      const code = await codes.save({ code_value: 'SHELF-1', label: 'Shelf' });
+      await codes.save({ id: code.id, code_value: 'SHELF-2', label: 'Shelf' });
+      await codes.delete(code.id);
+      return JSON.stringify((await member.log('')).filter((l) => l.detail).map((l) => [l.action, l.detail]).reverse());
+    `)).filter(([action]) => !action.startsWith('sign'));
+    assert.deepEqual(edits.map(([a]) => a), ['stock_added', 'stock_edited', 'stock_deleted', 'code_added', 'code_edited', 'code_deleted']);
+    assert.match(edits[1][1], /lot A1 → B2; expires 2029-01-01 → 2031-01-01$/);
+    assert.match(edits[4][1], /: code SHELF-1 → SHELF-2$/);
+    console.log('[PASS] ID barcodes stay out of medication lookup; edits and saved barcodes are logged with old and new values.');
 
     // 1. Verify no persistent disclaimer banner takes up main screen space, and About Developer modal holds attribution + disclaimer
     const hasBanner = await cdp.eval(`return Boolean(document.getElementById('disclaimer-bar'));`);
@@ -706,8 +748,12 @@ async function main() {
         `);
         assert.ok(layout.docOverflow <= 2, `${label} (${tab}) must not overflow horizontally (overflow=${layout.docOverflow})`);
         const gap = await cdp.eval(`
+          const member = document.getElementById('btn-member');
+          const shown = member.textContent;
+          member.textContent = 'SSG MONTGOMERY-WASHINGTON, CHRISTOPHER A';
           const left = document.querySelector('.brand-title').getBoundingClientRect().right || document.querySelector('.brand-icon').getBoundingClientRect().right;
           const bar = document.querySelector('.header-actions').getBoundingClientRect();
+          member.textContent = shown;
           return Math.min(bar.left - left, window.innerWidth - bar.right);
         `);
         assert.ok(gap >= 0, `${label} header buttons must not overlap the title (${gap})`);

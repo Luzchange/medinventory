@@ -7,7 +7,7 @@ import { createMedInventoryService } from '../backend/api.mjs';
 import { createCustody, IDLE_LIMIT_MS } from '../backend/custody.mjs';
 import { createScanServer } from '../backend/scan-server.mjs';
 import { createDesktopDb } from '../backend/db.mjs';
-import { parseIdCard } from '../core/idcard.js';
+import { isIdBarcode, memberLabel, parseIdCard } from '../core/idcard.js';
 
 const cac = ({ version = 'N', expires = 'BK00', middle = 'H' } = {}) =>
   `${version}TOU3KKS0UG0CTL${'John'.padEnd(20)}${'Smith'.padEnd(26)}AQ8UAA01${'PVT'.padEnd(6)}ME01B8SV${expires}8${middle}`;
@@ -20,6 +20,9 @@ assert.deepEqual(parseIdCard(license('06062099')), { card: 'State ID', name: 'SA
 assert.throws(() => parseIdCard(license('06062020')), /expired on 2020-06-06/);
 assert.equal(parseIdCard(`IDUS3xxyz1${'GREATHOUSE, TUYET'.padEnd(27)}9991000961         0060150RDBR1992OCT31SMYYU2011OCT312057SEP302RET  2011NOV04INDEF    8   HRET   USA  PVT   E2  I  UNK`).name, 'GREATHOUSE, TUYET');
 for (const other of ['', '300023227301', 'A'.repeat(88)]) assert.throws(() => parseIdCard(other), /not an ID barcode/);
+for (const id of [cac(), cac({ expires: 'B9V7' }), license('06062099'), 'IDUS3xxyz1DOE, JANE', '1TOU3KKS0UG0CTLAAA']) assert.ok(isIdBarcode(id), id);
+for (const med of ['', '300023227301', '0002-3227-30', '010030002322730117270101', '123456789012345678', 'LOCAL-SHELF-A-0001']) assert.ok(!isIdBarcode(med), med);
+assert.equal(memberLabel({ name: 'DOE, JANE', method: 'phone_text' }), 'DOE, JANE (printed name, barcode not read)');
 console.log('[PASS] CAC, uniformed services and state ID barcodes give a name; expired and other codes are refused.');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'medinv-id-test-'));
@@ -63,7 +66,32 @@ try {
   assert.equal(event.received_by, receiver.label);
   assert.match((await svc.buildCsvReport('history', {})).content, /notes,received_by\r?\n/);
 
+  await svc.processReturn({ checkout_id: co.checkout_id, checkout_line_id: event.checkout_line_id, quantity: 1, disposition: 'usable', operator: 'x' });
+  const both = await svc.listEvents({ checkoutId: co.checkout_id });
+  assert.deepEqual(both.map((e) => [e.event_type === 'checkout', Boolean(e.received_by)]).sort(), [[false, false], [true, true]], 'receiver is on the check-out only');
+
+  assert.equal(custody.describeChanges({ lot_number: 'A1', expiry_date: '2029-01-01', quantity: 5 }, { lot_number: 'B2', expiry_date: '', quantity: 5 }, { lot_number: 'lot', expiry_date: 'expires', quantity: 'quantity' }), 'lot A1 → B2; expires 2029-01-01 → none');
+
+  // ID barcodes are refused wherever a medication barcode is accepted, and nothing goes to openFDA
+  const realFetch = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = async () => { requests += 1; throw new Error('offline'); };
+  try {
+    for (const raw of [cac(), '1TOU3KKS0UG0CTLAAA']) {
+      await assert.rejects(svc.lookupBarcode(raw), /ID card/);
+      await assert.rejects(svc.resolveScan({ code: raw }), /ID card/);
+      await assert.rejects(svc.saveLocalCode({ code_value: raw }), /ID card/);
+      await assert.rejects(svc.addMedication({ brand_name: 'X', barcode: raw, quantity: 1 }), /ID card/);
+    }
+    assert.equal(requests, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+
+  // Waking the laptop after the limit must not revive the session
   clock = IDLE_LIMIT_MS;
+  await custody.touch();
+  assert.equal(custody.current(), null);
   await assert.rejects(custody.requireLabel(), /Sign in/, 'idle members are signed out');
   assert.deepEqual(changes, ['SMITH, JOHN H', null]);
   console.log('[PASS] Changes need a signed-in member, typed names are marked, idle members are signed out, old data is kept.');

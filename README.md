@@ -33,8 +33,8 @@ A standalone Windows desktop app lives in `desktop/` and shares the authoritativ
     npm run build:win
 
 Outputs:
-- `desktop/dist/MedInventory-1.3.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
-- `desktop/dist/MedInventory-1.3.0-Windows-Portable.exe` (single-file zero-install portable executable)
+- `desktop/dist/MedInventory-1.3.1-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
+- `desktop/dist/MedInventory-1.3.1-Windows-Portable.exe` (single-file zero-install portable executable)
 - `desktop/dist/win-unpacked/MedInventory.exe` (unpacked fast-launch executable)
 
 Data is stored strictly locally on the device in `%LOCALAPPDATA%\MedInventory\medinventory.db` by default (never roaming profiles), and can be changed anytime inside the app via the header storage chip, **About → Change Storage Folder…**, or **File → Change Local Storage Folder…** (or `--db-path=<path>`). Run verification tests with `npm test` and `node tests/test_exe_e2e.mjs dist/win-unpacked/MedInventory.exe`.
@@ -57,25 +57,27 @@ An existing `medinventory.db` opens as is. Version 1.3.0 adds one table and one 
 
 ## Signing In with an ID Card (v1.3.0)
 
-Checking out, returning, reconciling and editing stock need a signed-in member. Every entry in the Ledger then carries that member's name. Without a sign-in the app is view-only.
+Checking out, returning, reconciling, and editing stock or saved barcodes need a signed-in member. Every entry in the Ledger then carries that member's name. Without a sign-in, records can be viewed and exported but not changed.
 
 **Get approval first.** Federal rules limit copying and scanning of military IDs, and DoD guidance has told members not to let others scan their CAC. Check with your security, privacy or legal office before scanning real cards.
 
 1. Open MedInventory. The **Sign In with ID** window opens; later, use **Sign In** or your name in the top bar.
 2. Scan the ID, one of two ways:
    - **Laptop camera:** hold the wide barcode flat and close to the camera. It is on the front of a CAC, and on the back of dependent and retiree IDs and driver's licenses.
-   - **Phone:** in MedInventory Scanner 1.1.0, turn on **ID Card** and point it at the card. If it finds no barcode, it reads the printed name on the front.
+   - **Phone:** in MedInventory Scanner 1.1.1, turn on **ID Card** and point it at the card. If it finds no barcode, it reads the printed name on the front.
 3. Check the name and tap **Sign In**.
 
-If a card will not scan, type the name. The Ledger then marks it `typed, ID not scanned`.
+If a card will not scan, type the name. The Ledger then marks it `typed, ID not scanned`. A name the phone read from the printed text is marked `printed name, barcode not read`.
 
-The member is signed out after 15 idle minutes, when the app closes, or with **Sign Out**. At check-out, **Received By → Scan ID** also records who took the medication.
+The member is signed out after 15 idle minutes, when the app closes, or with **Sign Out**. At check-out, **Received By → Scan ID** also records who took the medication, shown on the check-out entry only.
 
-**Ledger → Sign-Ins & Stock Edits** lists sign-ins and stock changes, with its own CSV export. The movement CSV has a `received_by` column.
+**Ledger → Sign-Ins & Edits** lists sign-ins, sign-outs, and each stock or saved-barcode edit with its old and new values. It has its own CSV export. A crash or power loss leaves no sign-out entry. The movement CSV has a `received_by` column.
 
 - **Saved:** name, rank, last 4 of the ID number, how it was read, and the time.
 - **Not saved:** card pictures, the barcode contents, Social Security number, birth date or full ID number.
-- **Limits:** a scan shows the name on the card. It does not prove the card is genuine or belongs to the person holding it. The CAC layout comes from a public 2011 DoD sample, and newer cards may differ. The phone sends the name over the local network without encryption.
+- **Limits:** a scan shows the name on the card. It does not prove the card is genuine or belongs to the person holding it. The CAC layout comes from a public 2011 DoD sample, and newer cards may differ. The phone sends the name over the local network without encryption or a password, so while an ID window is open, any device on that network can send a name that is recorded as scanned. Use a trusted network, and check the name against the card before confirming.
+
+Medication scanning ignores ID barcodes: they are not shown, looked up or saved.
 
 ## Phone Barcode Scanner (Android)
 
@@ -83,9 +85,9 @@ The member is signed out after 15 idle minutes, when the app closes, or with **S
 
 ### 1. Install MedInventory on the Windows laptop
 
-Skip this if MedInventory 1.3.0 is already on the computer you will scan to. The steps are the same on a Windows tablet.
+Skip this if MedInventory 1.3.1 is already on the computer you will scan to. The steps are the same on a Windows tablet.
 
-1. Copy `MedInventory-1.3.0-Windows-Setup.exe` to the laptop (Windows 10 or 11) and open it.
+1. Copy `MedInventory-1.3.1-Windows-Setup.exe` to the laptop (Windows 10 or 11) and open it.
 2. The installer is not code-signed, so Windows may show "Windows protected your PC". Choose **More info → Run anyway**. On a managed work laptop, IT may need to approve it.
 3. Follow the installer, then open **MedInventory** from the desktop or Start menu.
 
@@ -100,7 +102,7 @@ The phone sends scans to one computer at a time. To switch, repeat step 3 below 
 
 ### 2. Install the APK on the phone
 
-1. Copy `MedInventory-Scanner-1.1.0.apk` to the phone (USB, email or shared drive).
+1. Copy `MedInventory-Scanner-1.1.1.apk` to the phone (USB, email or shared drive).
 2. Open it. If Android asks, allow installs from that app under **Install unknown apps**.
 3. Open **MedInventory Scanner** and allow the camera.
 

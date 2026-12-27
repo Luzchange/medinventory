@@ -69,6 +69,11 @@ html, body {
   min-width: 0;
 }
 
+/* The title gives way to the header buttons instead of running under them */
+.brand-area > div {
+  min-width: 0;
+}
+
 .brand-icon {
   width: clamp(30px, 3.8vw, 40px);
   height: clamp(30px, 3.8vw, 40px);
@@ -81,6 +86,8 @@ html, body {
   font-weight: 800;
   letter-spacing: 0.3px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .brand-subtitle {
@@ -1445,17 +1452,16 @@ html, body {
 }
 
 /* The logo stays; the header buttons need the room */
-@media (max-width: 680px) {
-  .brand-title { display: none; }
+@media (max-width: 760px) {
+  .brand-area > div { display: none; }
 }
-@media (max-width: 460px) {
+@media (max-width: 600px) {
   #btn-global-refresh { display: none; } /* every tab reloads when opened */
-  .member-btn { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
 /* ID sign-in */
 .member-btn {
-  max-width: 220px;
+  max-width: clamp(88px, 17vw, 220px);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

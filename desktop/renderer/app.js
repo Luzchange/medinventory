@@ -897,7 +897,7 @@
       title: 'Signed In',
       bodyHtml: `
         <div class="item-title">${esc(state.member.label)}</div>
-        <p class="item-sub">Check-outs, returns and stock edits are recorded under this name. You are signed out after 15 minutes without activity.</p>
+        <p class="item-sub">Check-outs, returns and edits are recorded under this name. You are signed out after 15 minutes without activity.</p>
       `,
       buttons: [
         { label: 'Close', cls: 'btn-ghost' },
@@ -2455,7 +2455,7 @@
             ['waste_loss', 'Waste & Loss'],
             ['unlinked_return', 'Unlinked Returns'],
             ['correction_reversal', 'Reversals'],
-            ['custody', 'Sign-Ins & Stock Edits'],
+            ['custody', 'Sign-Ins & Edits'],
           ].map(([t, l]) => `<button class="pill ${state.histTypeFilter === t ? 'active' : ''}" data-hist-type="${t}">${l}</button>`).join('')}
         </div>
         <input type="text" class="input search-flex" style="max-width:300px" id="hist-search" placeholder="Filter medication, team, ID..." value="${esc(state.histSearch)}" />
@@ -2515,7 +2515,7 @@
 
     async function loadSignIns() {
       const rows = (await api.member.log(state.histSearch)).slice(0, 300);
-      const actions = { sign_in: 'Signed in', sign_out: 'Signed out', auto_sign_out: 'Signed out (idle)', stock_added: 'Stock added', stock_edited: 'Stock edited', stock_deleted: 'Stock deleted' };
+      const actions = { sign_in: 'Signed in', sign_out: 'Signed out', auto_sign_out: 'Signed out (idle)', app_closed: 'Signed out (app closed)', code_added: 'Barcode added', code_edited: 'Barcode edited', code_deleted: 'Barcode deleted', stock_added: 'Stock added', stock_edited: 'Stock edited', stock_deleted: 'Stock deleted' };
       const methods = { camera: 'ID scanned, this computer', phone: 'ID scanned, phone', phone_text: 'Printed name, phone', typed: 'Typed, ID not scanned' };
       listEl.innerHTML = !rows.length ? '<div class="empty-state">No entries found.</div>' : rows.map((l) => `
         <div class="card" style="margin-bottom:8px">
@@ -2680,12 +2680,19 @@
 
     inputEl.focus();
 
-    async function doLookup(rawCode) {
+    async function doLookup(rawCode, shown = rawCode) {
       const code = String(rawCode || '').trim();
       if (!code) {
         showToast('Enter or scan a barcode or NDC first.', 'warn');
         return;
       }
+      if (await api.member.isIdBarcode(code)) {
+        // Never show or look up what an ID barcode holds
+        inputEl.value = '';
+        statusEl.innerHTML = '<div class="banner banner-warn">This is an ID card, not a medication. To sign in, use the button in the top bar.</div>';
+        return;
+      }
+      inputEl.value = shown;
       lookupBtn.disabled = true;
       statusEl.innerHTML = `<div class="banner">Looking up <span class="mono"><strong>${esc(code)}</strong></span> against the FDA NDC directory (online, then offline)…</div>`;
       try {
@@ -2751,8 +2758,7 @@
 
     lookupBtn.addEventListener('click', () => doLookup(inputEl.value));
     state.applyScanToScreen = (scan) => {
-      inputEl.value = scan.ndc || scan.code;
-      return doLookup(scan.code);
+      return doLookup(scan.code, scan.ndc || scan.code);
     };
     inputEl.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
@@ -2791,7 +2797,10 @@
       }
       camStatusEl.textContent = 'Starting camera...';
       try {
-        const reader = new window.ZXingBrowser.BrowserMultiFormatReader();
+        // Every format except PDF417, which is on ID cards and not on medication
+        const { BrowserMultiFormatReader, BarcodeFormat } = window.ZXingBrowser;
+        const reader = new BrowserMultiFormatReader(new Map());
+        reader.possibleFormats = Object.values(BarcodeFormat).filter((f) => typeof f === 'number' && f !== BarcodeFormat.PDF_417);
         const devices = await window.ZXingBrowser.BrowserCodeReader.listVideoInputDevices();
         if (!devices || !devices.length) {
           camStatusEl.textContent = 'No camera detected on this Windows tablet/PC. Use the built-in barcode reader or manual NDC entry.';
@@ -2819,8 +2828,6 @@
           if (result && !scanLocked) {
             scanLocked = true;
             const decodedText = result.getText();
-            inputEl.value = decodedText;
-            showToast(`Scanned barcode: ${decodedText}`, 'ok');
             stopWebcam();
             doLookup(decodedText);
           }

@@ -1,8 +1,17 @@
-import { memberLabel, parseIdCard } from '../core/idcard.js';
+import { isIdBarcode, memberLabel, parseIdCard } from '../core/idcard.js';
 
 export const IDLE_LIMIT_MS = 15 * 60 * 1000;
 
 const text = (v, max) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+/** "lot A1 → B2; expires 2029-01-01 → none" for the fields that differ, or '' when none do. */
+export function describeChanges(before, after, fields) {
+  const show = (v) => text(v, 100) || 'none';
+  return Object.entries(fields)
+    .filter(([key]) => String(before[key] ?? '') !== String(after[key] ?? ''))
+    .map(([key, label]) => `${label} ${show(before[key])} → ${show(after[key])}`)
+    .join('; ');
+}
 
 /**
  * Who is using the app, and the log of what they did. Lives in the main process so the window cannot
@@ -34,6 +43,8 @@ export function createCustody({ getDb, now = Date.now, onChange = () => {} }) {
 
   const custody = {
     current: () => view(member),
+    isIdBarcode,
+    describeChanges,
 
     openDialog() { waiting = true; card = null; },
     closeDialog() { waiting = false; card = null; },
@@ -82,7 +93,11 @@ export function createCustody({ getDb, now = Date.now, onChange = () => {} }) {
     // Someone other than the signed-in member taking the medication
     recipient: (name) => view(identify(name)),
 
-    touch() { if (member) lastActive = now(); },
+    // Activity extends a session but never revives one that ran out, e.g. while the laptop was asleep
+    async touch() {
+      await custody.checkIdle();
+      if (member) lastActive = now();
+    },
 
     async checkIdle() {
       if (member && now() - lastActive >= IDLE_LIMIT_MS) await custody.signOut('auto_sign_out');
@@ -96,8 +111,8 @@ export function createCustody({ getDb, now = Date.now, onChange = () => {} }) {
       return memberLabel(member);
     },
 
-    // Stock edits have no ledger event, so they are recorded here
-    async recordStockEdit(action, detail) { await log(action, detail); },
+    // Stock and saved-barcode edits have no ledger event, so they are recorded here
+    async recordEdit(action, detail) { await log(action, detail); },
 
     list: (search = '') => {
       const q = `%${String(search).trim()}%`;

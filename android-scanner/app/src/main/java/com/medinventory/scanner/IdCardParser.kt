@@ -30,6 +30,15 @@ object IdCardParser {
         else IdRead(found.card)
     }
 
+    /** True for any barcode found on an ID card, front or back. These are never sent as medication. */
+    fun isIdBarcode(raw: String): Boolean {
+        val text = raw.trim()
+        if (Regex("^(ID(US|CV)|@[\\s\\S]{0,12}(ANSI |AAMVA))").containsMatchIn(text)) return true
+        if (text.length != 18 && text.length !in 88..120) return false
+        if (!Regex("^[0-9A-Z][0-9A-V]{6}[A-Z][0-9A-V]{7}[A-Z]").containsMatchIn(text)) return false
+        return text.substring(8, 15).toLong(32) in 1_000_000_000..9_999_999_999
+    }
+
     /** The name printed on the front, e.g. "SMITH," over "JOHN H.", for cards whose barcode is on the back. */
     fun fromPrintedText(lines: List<String>): IdCard? {
         val rows = lines.map(::clean)

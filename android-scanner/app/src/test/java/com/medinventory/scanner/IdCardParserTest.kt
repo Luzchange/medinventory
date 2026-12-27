@@ -1,7 +1,9 @@
 package com.medinventory.scanner
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Made-up people. The CAC layout and DoD IDs follow the DMDC sample barcodes. */
@@ -26,6 +28,11 @@ class IdCardParserTest {
 
     @Test fun otherBarcodesAreNotIds() {
         listOf(null, "", "300023227301", "A".repeat(88), "\u001d0100300023227301").forEach { assertNull(IdCardParser.parse(it)) }
+    }
+
+    @Test fun idBarcodesAreKeptOutOfMedicationScans() {
+        listOf(cac(), cac("B9V7"), license, "1TOU3KKS0UG0CTLAAA").forEach { assertTrue(it, IdCardParser.isIdBarcode(it)) }
+        listOf("", "300023227301", "0002-3227-30", "010030002322730117270101", "123456789012345678", "LOCAL-SHELF-A-0001").forEach { assertFalse(it, IdCardParser.isIdBarcode(it)) }
     }
 
     @Test fun printedName() {

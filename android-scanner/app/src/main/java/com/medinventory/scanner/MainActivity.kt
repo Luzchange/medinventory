@@ -141,7 +141,7 @@ class MainActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
-    private fun onCodes(codes: List<String>) {
+    internal fun onCodes(codes: List<String>) {
         if (isFinishing || paused || sending || ui.idSwitch.isChecked) return
         if (pairing) {
             val address = codes.firstOrNull { it.startsWith("http://") && parseTabletAddress(it) != null } ?: return
@@ -149,6 +149,8 @@ class MainActivity : AppCompatActivity() {
             setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_ADDRESS, address))
             return finish()
         }
+        // The back of a CAC has a barcode in a format medication also uses
+        if (codes.any(IdCardParser::isIdBarcode)) return holdId("This is an ID card", "Turn on ID Card to scan it. Nothing was sent.")
         // A label can carry several codes; prefer the one that holds an NDC
         val code = codes.firstOrNull { NdcParser.ndcOf(it) != null } ?: codes.first()
         if (duplicates.isNew(code, SystemClock.elapsedRealtime())) send(code, "camera")

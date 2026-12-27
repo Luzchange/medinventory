@@ -73,6 +73,17 @@ function parseAamva(text) {
   return build('State ID', { last, first, middle, number: field('DAQ'), expires });
 }
 
+/** True for any barcode found on an ID card, front or back. Medication lookups must refuse these: they hold personal data. */
+export function isIdBarcode(raw) {
+  const text = String(raw || '').trim();
+  if (/^ID(US|CV)/.test(text) || /^@[\s\S]{0,12}(ANSI |AAMVA)/.test(text)) return true;
+  // CAC: 88 or more characters on the front, or 18 on the back. Both start with the same coded person and DoD ID numbers.
+  if (!(text.length === 18 || (text.length >= 88 && text.length <= 120))) return false;
+  if (!/^[0-9A-Z][0-9A-V]{6}[A-Z][0-9A-V]{7}[A-Z]/i.test(text)) return false;
+  const dodId = parseInt(text.slice(8, 15), 32);
+  return dodId >= 1e9 && dodId <= 9999999999;
+}
+
 /** { card, name, rank, id_last4 } for a readable, unexpired card. Throws a message fit for the operator otherwise. */
 export function parseIdCard(raw, today = new Date().toISOString().slice(0, 10)) {
   const text = String(raw || '').replace(/[\r\n]+$/, '');
@@ -86,5 +97,6 @@ export function parseIdCard(raw, today = new Date().toISOString().slice(0, 10)) 
 /** How a person appears in the ledger, e.g. "PVT SMITH, JOHN H (ID …3413)". Typed names are marked as such. */
 export function memberLabel({ name, rank, id_last4, method }) {
   const who = `${rank ? `${rank} ` : ''}${name}`;
+  if (method === 'phone_text') return `${who} (printed name, barcode not read)`;
   return method === 'typed' ? `${who} (typed, ID not scanned)` : id_last4 ? `${who} (ID …${id_last4})` : who;
 }

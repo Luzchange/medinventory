@@ -52,6 +52,7 @@ contextBridge.exposeInMainWorld('medInventory', {
     signIn: (name) => invoke('member:signIn', name),
     signOut: () => invoke('member:signOut'),
     recipient: (name) => invoke('member:recipient', name),
+    isIdBarcode: (raw) => invoke('member:isIdBarcode', raw),
     touch: () => invoke('member:touch'),
     log: (search = '') => invoke('member:log', search),
   },

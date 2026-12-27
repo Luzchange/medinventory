@@ -119,7 +119,7 @@ export async function buildMovementHistoryCsv(db, filters = {}) {
     event_timestamp: e.event_timestamp,
     expected_return_date: (coMap[e.checkout_id] || {}).expected_return_date || '',
     notes: e.notes || '',
-    received_by: (coMap[e.checkout_id] || {}).received_by || '',
+    received_by: (e.event_type === 'checkout' && (coMap[e.checkout_id] || {}).received_by) || '',
   }));
 
   const stamp = new Date().toISOString().slice(0, 10);

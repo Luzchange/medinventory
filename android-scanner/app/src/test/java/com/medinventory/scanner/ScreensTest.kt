@@ -107,4 +107,11 @@ class ScreensTest {
             assertEquals(!delivered, mode.isChecked)
         }
     }
+
+    @Test fun anIdSeenWhileScanningMedicationIsNotSent() = withServer("{}") { port ->
+        prefs.saveAddress("127.0.0.1", port)
+        val screen = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        screen.onCodes(listOf("1TOU3KKS0UG0CTLAAA"))
+        assertEquals("This is an ID card", screen.text(R.id.resultTitle))
+    }
 }
