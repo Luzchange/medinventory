@@ -38,6 +38,13 @@ class ScanClient(private val host: String, private val port: Int) {
         )
     }
 
+    /** Sends only the fields in [card], never the barcode. False when the laptop is not asking for an ID. */
+    fun sendId(card: IdCard): Boolean {
+        val payload = JSONObject().put("card", card.card).put("name", card.name).put("rank", card.rank)
+            .put("id_last4", card.idLast4).put("read", if (card.fromText) "text" else "barcode")
+        return request("POST", "/api/id", payload).optBoolean("delivered")
+    }
+
     private fun request(method: String, path: String, payload: JSONObject?): JSONObject {
         val connection = URL("http", host, port, path).openConnection() as HttpURLConnection
         try {

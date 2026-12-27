@@ -48,9 +48,10 @@ function readJson(req) {
  * Local HTTP endpoint for the Android scanner.
  *   GET  /api/health  -> { ok, app, version }
  *   POST /api/scan    -> { ok, status, ndc, matches, ... }
+ *   POST /api/id      -> { ok, delivered } accepted only while an ID dialog is open
  * It only looks medication up and forwards the result to the open window. It cannot change stock.
  */
-export function createScanServer({ resolveScan, onScan, version = '' }) {
+export function createScanServer({ resolveScan, onScan, onIdentity = () => false, version = '' }) {
   let server = null;
   let error = null;
 
@@ -69,13 +70,20 @@ export function createScanServer({ resolveScan, onScan, version = '' }) {
         if (req.method !== 'GET') return send(405, { ok: false, error: 'Use GET.' });
         return send(200, { ok: true, app: 'MedInventory', version });
       }
-      if (path !== '/api/scan') return send(404, { ok: false, error: 'Not found.' });
+      if (path !== '/api/scan' && path !== '/api/id') return send(404, { ok: false, error: 'Not found.' });
       if (req.method !== 'POST') return send(405, { ok: false, error: 'Use POST.' });
       if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) {
         return send(415, { ok: false, error: 'Content-Type must be application/json.' });
       }
 
       const body = await readJson(req);
+      if (path === '/api/id') {
+        try {
+          return send(200, { ok: true, delivered: Boolean(onIdentity(body)) });
+        } catch (err) {
+          return send(400, { ok: false, error: err.message });
+        }
+      }
       let result;
       try {
         result = await resolveScan(body);

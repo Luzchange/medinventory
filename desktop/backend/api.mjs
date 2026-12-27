@@ -50,6 +50,7 @@ import {
   buildMovementHistoryCsv,
   buildOutstandingCheckoutsCsv,
   buildLocalCodesCsv,
+  buildCustodyLogCsv,
   writeCsvFile,
 } from './csv.mjs';
 
@@ -103,6 +104,10 @@ export async function createMedInventoryService(dbFilePath, options = {}) {
     // Medications CRUD
     async listMedications(search = '') {
       return listMedications(db, search);
+    },
+
+    async getMedication(id) {
+      return db.getFirstAsync('SELECT * FROM medications WHERE id = ?', [id]);
     },
 
     async addMedication(payload) {
@@ -324,7 +329,10 @@ export async function createMedInventoryService(dbFilePath, options = {}) {
     },
 
     async listEvents(options = {}) {
-      return listInventoryEvents(db, options);
+      const events = await listInventoryEvents(db, options);
+      const rows = await db.getAllAsync("SELECT checkout_id, received_by FROM checkouts WHERE received_by <> ''");
+      const receivers = new Map(rows.map((c) => [c.checkout_id, c.received_by]));
+      return events.map((e) => ({ ...e, received_by: receivers.get(e.checkout_id) || '' }));
     },
 
     async listQuarantine(search = '') {
@@ -341,6 +349,7 @@ export async function createMedInventoryService(dbFilePath, options = {}) {
       if (type === 'outstanding') return buildOutstandingCheckoutsCsv(db);
       if (type === 'history') return buildMovementHistoryCsv(db, filters);
       if (type === 'local_codes') return buildLocalCodesCsv(db);
+      if (type === 'custody') return buildCustodyLogCsv(db);
       throw new Error(`Unknown export report type: ${type}`);
     },
 

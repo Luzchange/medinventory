@@ -22,7 +22,7 @@ export const MOVEMENT_COLUMNS = [
   'event_id', 'checkout_id', 'checkout_line_id', 'event_type',
   'product_id', 'lot_number', 'stock_unit', 'source_location',
   'destination_location', 'person_or_team', 'disposition', 'reason', 'recorded_by',
-  'event_timestamp', 'expected_return_date', 'notes',
+  'event_timestamp', 'expected_return_date', 'notes', 'received_by',
 ];
 
 export const OUTSTANDING_COLUMNS = [
@@ -92,10 +92,10 @@ export async function buildMovementHistoryCsv(db, filters = {}) {
   const events = await listInventoryEvents(db, { limit: 5000, ...filters });
   if (!events.length) throw new Error('No movement events found to export.');
 
-  const checkouts = await db.getAllAsync('SELECT checkout_id, expected_return_date FROM checkouts');
+  const checkouts = await db.getAllAsync('SELECT checkout_id, expected_return_date, received_by FROM checkouts');
   const coMap = {};
   checkouts.forEach((c) => {
-    coMap[c.checkout_id] = c.expected_return_date;
+    coMap[c.checkout_id] = c;
   });
 
   const rows = events.map((e) => ({
@@ -117,8 +117,9 @@ export async function buildMovementHistoryCsv(db, filters = {}) {
     reason: e.reason || '',
     recorded_by: e.recorded_by,
     event_timestamp: e.event_timestamp,
-    expected_return_date: (e.checkout_id && coMap[e.checkout_id]) || '',
+    expected_return_date: (coMap[e.checkout_id] || {}).expected_return_date || '',
     notes: e.notes || '',
+    received_by: (coMap[e.checkout_id] || {}).received_by || '',
   }));
 
   const stamp = new Date().toISOString().slice(0, 10);
@@ -194,6 +195,18 @@ export async function buildLocalCodesCsv(db) {
     defaultFilename: `local-qr-barcodes-${stamp}.csv`,
     rowCount: rows.length,
     content: '\uFEFF' + buildCsv(LOCAL_CODES_COLUMNS, rows),
+  };
+}
+
+export const CUSTODY_COLUMNS = ['logged_at', 'action', 'member_name', 'member_rank', 'id_last4', 'method', 'detail'];
+
+export async function buildCustodyLogCsv(db) {
+  const rows = await db.getAllAsync('SELECT * FROM custody_log ORDER BY id DESC');
+  if (!rows.length) throw new Error('Nobody has signed in yet.');
+  return {
+    defaultFilename: `id-sign-in-log-${new Date().toISOString().slice(0, 10)}.csv`,
+    rowCount: rows.length,
+    content: '\uFEFF' + buildCsv(CUSTODY_COLUMNS, rows),
   };
 }
 

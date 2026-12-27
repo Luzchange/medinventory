@@ -44,6 +44,17 @@ contextBridge.exposeInMainWorld('medInventory', {
     events: (options = {}) => invoke('ledger:events', options),
     quarantine: (search = '') => invoke('ledger:quarantine', search),
   },
+  member: {
+    current: () => invoke('member:current'),
+    openDialog: () => invoke('member:openDialog'),
+    closeDialog: () => invoke('member:closeDialog'),
+    readCard: (raw) => invoke('member:readCard', raw),
+    signIn: (name) => invoke('member:signIn', name),
+    signOut: () => invoke('member:signOut'),
+    recipient: (name) => invoke('member:recipient', name),
+    touch: () => invoke('member:touch'),
+    log: (search = '') => invoke('member:log', search),
+  },
   scanner: {
     status: () => invoke('scan:status'),
     configure: (options) => invoke('scan:configure', options),
@@ -56,6 +67,8 @@ contextBridge.exposeInMainWorld('medInventory', {
     ipcRenderer.on('scan:received', listener);
     return () => ipcRenderer.removeListener('scan:received', listener);
   },
+  onMemberCard: (cb) => ipcRenderer.on('member:card', (_e, person) => cb(person)),
+  onMemberChanged: (cb) => ipcRenderer.on('member:changed', (_e, member) => cb(member)),
   onMenuScanner: (cb) => {
     const listener = () => cb();
     ipcRenderer.on('menu:scanner', listener);

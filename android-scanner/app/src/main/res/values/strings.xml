@@ -3,6 +3,8 @@
     <string name="settings">Tablet Settings</string>
     <string name="not_configured">Tap Settings to connect to the tablet</string>
     <string name="aim">Point the camera at the medication barcode</string>
+    <string name="aim_id">Point the camera at the ID. Get close to the barcode</string>
+    <string name="id_card">ID Card</string>
     <string name="manual_hint">Type an NDC, e.g. 0002-3227-30</string>
     <string name="send">Send</string>
     <string name="torch">Light</string>

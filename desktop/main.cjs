@@ -8,6 +8,7 @@ let mainWindow = null;
 let service = null;
 let createServiceFn = null;
 let scanServer = null;
+let custody = null;
 
 function getDefaultLocalDataDir() {
   if (process.platform === 'win32') {
@@ -97,6 +98,31 @@ function deliverScan(result) {
   mainWindow.webContents.send('scan:received', result);
   return true;
 }
+
+function sendToWindow(channel, payload) {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  mainWindow.webContents.send(channel, payload);
+  return true;
+}
+
+// An ID card read by the phone, for the dialog that is open now
+function deliverIdentity(payload) {
+  const person = custody.receiveFromPhone(payload);
+  return Boolean(person) && sendToWindow('member:card', person);
+}
+
+// Every stock change needs a signed-in member, whose name replaces whatever the window sent
+const asMember = (fn) => wrapIpc(async (payload) => fn({ ...payload, operator: await custody.requireLabel() }));
+
+const stockEdit = (action, fn) => wrapIpc(async (...args) => {
+  await custody.requireLabel();
+  const before = typeof args[0] === 'object' ? null : await service.getMedication(args[0]);
+  const result = await fn(...args);
+  const med = (await service.getMedication(before ? before.id : result.id)) || before;
+  const quantity = before && med !== before && before.quantity !== med.quantity ? `${before.quantity} → ${med.quantity}` : med.quantity;
+  await custody.recordStockEdit(action, `${med.brand_name || med.generic_name || med.ndc} ${med.strength || ''}, lot ${med.lot_number || 'N/A'}: ${quantity} ${med.stock_unit}`);
+  return result;
+});
 
 function getCliOrEnvDbOverride() {
   for (const arg of process.argv) {
@@ -409,9 +435,9 @@ function registerIpcHandlers() {
   ipcMain.handle('app:resetDbFolder', wrapIpc(() => handleResetDbFolder()));
 
   ipcMain.handle('meds:list', wrapIpc((search) => service.listMedications(search)));
-  ipcMain.handle('meds:add', wrapIpc((payload) => service.addMedication(payload)));
-  ipcMain.handle('meds:update', wrapIpc((id, payload) => service.updateMedication(id, payload)));
-  ipcMain.handle('meds:delete', wrapIpc((id) => service.deleteMedication(id)));
+  ipcMain.handle('meds:add', stockEdit('stock_added', (payload) => service.addMedication(payload)));
+  ipcMain.handle('meds:update', stockEdit('stock_edited', (id, payload) => service.updateMedication(id, payload)));
+  ipcMain.handle('meds:delete', stockEdit('stock_deleted', (id) => service.deleteMedication(id)));
   ipcMain.handle('meds:findByNdc', wrapIpc((ndc) => service.findByNdc(ndc)));
   ipcMain.handle('meds:findByBarcode', wrapIpc((code) => service.findByBarcode(code)));
   ipcMain.handle('meds:lookupBarcode', wrapIpc((rawCode) => service.lookupBarcode(rawCode)));
@@ -422,15 +448,25 @@ function registerIpcHandlers() {
   ipcMain.handle('codes:delete', wrapIpc((id) => service.deleteLocalCode(id)));
 
   ipcMain.handle('ledger:dashboard', wrapIpc((options) => service.getDashboard(options)));
-  ipcMain.handle('ledger:checkout', wrapIpc((payload) => service.processCheckout(payload)));
-  ipcMain.handle('ledger:return', wrapIpc((payload) => service.processReturn(payload)));
-  ipcMain.handle('ledger:reconcile', wrapIpc((payload) => service.processReconciliation(payload)));
-  ipcMain.handle('ledger:closeLine', wrapIpc((payload) => service.closeOutstandingLine(payload)));
-  ipcMain.handle('ledger:unlinkedReturn', wrapIpc((payload) => service.processUnlinkedReturn(payload)));
-  ipcMain.handle('ledger:reversal', wrapIpc((payload) => service.processReversal(payload)));
+  ipcMain.handle('ledger:checkout', asMember((payload) => service.processCheckout(payload)));
+  ipcMain.handle('ledger:return', asMember((payload) => service.processReturn(payload)));
+  ipcMain.handle('ledger:reconcile', asMember((payload) => service.processReconciliation(payload)));
+  ipcMain.handle('ledger:closeLine', asMember((payload) => service.closeOutstandingLine(payload)));
+  ipcMain.handle('ledger:unlinkedReturn', asMember((payload) => service.processUnlinkedReturn(payload)));
+  ipcMain.handle('ledger:reversal', asMember((payload) => service.processReversal(payload)));
   ipcMain.handle('ledger:outstanding', wrapIpc((search) => service.listOutstanding(search)));
   ipcMain.handle('ledger:events', wrapIpc((options) => service.listEvents(options)));
   ipcMain.handle('ledger:quarantine', wrapIpc((search) => service.listQuarantine(search)));
+
+  ipcMain.handle('member:current', wrapIpc(() => custody.current()));
+  ipcMain.handle('member:openDialog', wrapIpc(() => custody.openDialog()));
+  ipcMain.handle('member:closeDialog', wrapIpc(() => custody.closeDialog()));
+  ipcMain.handle('member:readCard', wrapIpc((raw) => custody.readCard(raw)));
+  ipcMain.handle('member:signIn', wrapIpc((name) => custody.signIn(name)));
+  ipcMain.handle('member:signOut', wrapIpc(() => custody.signOut()));
+  ipcMain.handle('member:recipient', wrapIpc((name) => custody.recipient(name)));
+  ipcMain.handle('member:touch', wrapIpc(() => custody.touch()));
+  ipcMain.handle('member:log', wrapIpc((search) => custody.list(search)));
 
   ipcMain.handle('scan:status', wrapIpc(() => getScanStatus()));
   ipcMain.handle('scan:configure', wrapIpc((options) => handleConfigureScan(options)));
@@ -548,7 +584,12 @@ if (!gotLock) {
       version: app.getVersion(),
       resolveScan: (payload) => service.resolveScan(payload), // read `service` late: it is replaced when the storage folder changes
       onScan: deliverScan,
+      onIdentity: deliverIdentity,
     });
+
+    const { createCustody } = await import(pathToFileURL(path.join(__dirname, 'backend', 'custody.mjs')).href);
+    custody = createCustody({ getDb: () => service.db, onChange: (member) => sendToWindow('member:changed', member) });
+    setInterval(() => custody.checkIdle().catch((err) => console.error('Sign-out failed:', err)), 15000);
 
     registerIpcHandlers();
     buildAppMenu();

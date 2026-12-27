@@ -37,6 +37,7 @@ export async function processCheckout(db, {
   expected_return_date = '',
   notes = '',
   operator = 'Operator',
+  received_by = '', // person who took the medication, when identified (desktop only)
   will_return = true, // false = consumed / dispensed now: closes immediately, never listed as outstanding
   operation_id = generateId('op_co'),
 }) {
@@ -62,6 +63,8 @@ export async function processCheckout(db, {
        VALUES (?, ?, ?, ?, ?, 'open', ?)`,
       [checkout_id, person_or_team.trim(), destination.trim(), will_return ? expected_return_date.trim() : '', operator, notes.trim()]
     );
+
+    if (received_by) await tx.runAsync('UPDATE checkouts SET received_by = ? WHERE checkout_id = ?', [received_by, checkout_id]);
 
     // 2. Process each line item
     for (const item of items) {

@@ -292,6 +292,54 @@ async function verifyDispenseAndScan({ cdp, scanUrl }, screenshotDir) {
   console.log('[PASS] Phone scans fill Check Out and Stock; new screens fit FZ-M1 sizes.');
 }
 
+// Signed out after a restart; a phone sends an ID, then a receiver's ID, then the ledger shows both
+async function verifyPhoneId({ cdp, scanUrl }, screenshotDir) {
+  const shot = async (name) => { if (screenshotDir) await cdp.screenshot(path.join(screenshotDir, `${name}.png`)); };
+  const sendId = async (body) => {
+    const res = await fetch(`${scanUrl}/api/id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    await sleep(300);
+    return (await res.json()).delivered;
+  };
+  await cdp.waitFor('#id-name');
+  await sleep(700);
+  if (!process.env.MEDINV_E2E_CAMERA) await shot('id-signin');
+  assert.equal(await cdp.text('#btn-member'), 'Sign In');
+  const nurse = { card: 'CAC', name: 'DOE, JANE A', rank: 'CPT', id_last4: '7788', read: 'barcode' };
+  assert.equal(await sendId(nurse), true);
+  assert.equal(await cdp.eval(`return document.getElementById('id-name').value;`), nurse.name);
+  await shot('id-phone');
+  await cdp.click('#id-confirm');
+  assert.equal(await cdp.text('#btn-member'), 'CPT DOE, JANE A');
+  assert.equal(await sendId(nurse), false, 'no dialog open');
+
+  await cdp.click('#nav-checkout');
+  await cdp.click('#co-receiver-scan');
+  assert.equal(await sendId({ ...nurse, name: 'ROE, SAM', rank: 'SGT', id_last4: '1122' }), true);
+  await cdp.click('#id-confirm');
+  assert.equal(await cdp.text('#co-receiver'), 'SGT ROE, SAM (ID …1122)');
+  await cdp.eval(`[...document.querySelectorAll('#co-med-list .select-card')].find((c) => c.textContent.includes('Amoxicillin')).click();`);
+  await cdp.fill('#co-qty', '1');
+  await cdp.fill('#co-person', 'Army Medic');
+  await shot('id-checkout');
+  await cdp.click('#co-submit-btn');
+  await sleep(300);
+  await cdp.click('#nav-history');
+  await sleep(300);
+  const ledger = await cdp.text('#hist-list');
+  assert.ok(ledger.includes('By: CPT DOE, JANE A (ID …7788)') && ledger.includes('Received by: SGT ROE, SAM (ID …1122)'), 'both names in the ledger');
+  await shot('id-ledger');
+  await cdp.click('[data-hist-type="custody"]');
+  await sleep(300);
+  assert.match(await cdp.text('#hist-list'), /Signed in: CPT DOE, JANE A[\s\S]*Stock added: .*SMITH, JOHN H/);
+  await shot('id-log');
+  await cdp.click('[data-hist-type=""]');
+  await sleep(200);
+  await cdp.click('.toast-action'); // Undo, so the next checks see the same stock
+  await sleep(400);
+  await cdp.click('#nav-dash');
+  console.log('[PASS] Phone ID signs a member in, names the receiver, and both appear in the ledger and log.');
+}
+
 async function main() {
   const exePath = process.argv[2] || path.resolve('medinventory/desktop/dist/win-unpacked/MedInventory.exe');
   const screenshotDir = process.argv[3] || '';
@@ -309,6 +357,22 @@ async function main() {
   try {
     session = await launchExe(exePath, dbPath, userDataDir);
     const { cdp } = session;
+
+    // 0. ID sign-in opens first, and stock cannot change without it
+    await cdp.waitFor('#id-name');
+    const refused = await cdp.eval(`return await window.medInventory.meds.add({ brand_name: 'X', quantity: 1 }).then(() => '', (e) => e.message);`);
+    assert.match(refused, /Sign in/);
+    if (process.env.MEDINV_E2E_CAMERA) {
+      const until = Date.now() + 30000;
+      while (!(await cdp.eval(`return document.getElementById('id-name').value;`)) && Date.now() < until) await sleep(200);
+      if (screenshotDir) await cdp.screenshot(path.join(screenshotDir, 'exe-id-camera.png'));
+      assert.equal(await cdp.eval(`return document.getElementById('id-name').value;`), 'SMITH, JOHN H', 'camera reads the ID barcode');
+    } else {
+      await cdp.fill('#id-name', 'Smith, John H');
+    }
+    await cdp.click('#id-confirm');
+    assert.match(await cdp.text('#btn-member'), /SMITH, JOHN H$/);
+    console.log(`[PASS] Stock is locked until sign-in; signed in by ${process.env.MEDINV_E2E_CAMERA ? 'camera' : 'typed name'}.`);
 
     // 1. Verify no persistent disclaimer banner takes up main screen space, and About Developer modal holds attribution + disclaimer
     const hasBanner = await cdp.eval(`return Boolean(document.getElementById('disclaimer-bar'));`);
@@ -641,6 +705,12 @@ async function main() {
           };
         `);
         assert.ok(layout.docOverflow <= 2, `${label} (${tab}) must not overflow horizontally (overflow=${layout.docOverflow})`);
+        const gap = await cdp.eval(`
+          const left = document.querySelector('.brand-title').getBoundingClientRect().right || document.querySelector('.brand-icon').getBoundingClientRect().right;
+          const bar = document.querySelector('.header-actions').getBoundingClientRect();
+          return Math.min(bar.left - left, window.innerWidth - bar.right);
+        `);
+        assert.ok(gap >= 0, `${label} header buttons must not overlap the title (${gap})`);
         assert.equal(layout.navAtBottom, true, `${label} (${tab}) should switch to touch-friendly bottom nav bar`);
       }
       if (screenshotDir) {
@@ -690,6 +760,7 @@ async function main() {
     assert.equal(await session.cdp.text('#metric-quarantined'), '9', 'Persisted Quarantined = 9 after EXE restart');
     assert.equal(await session.cdp.text('#metric-outstanding'), '0', 'Persisted Outstanding = 0 after EXE restart');
     assert.equal(session.cdp.exceptions.length, 0, 'Zero JS exceptions on restart');
+    await verifyPhoneId(session, screenshotDir);
     console.log('[PASS] Full restart persistence verified across EXE close & relaunch.');
 
     await verifyDispenseAndScan(session, screenshotDir);

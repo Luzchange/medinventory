@@ -66,6 +66,10 @@ class MainActivity : AppCompatActivity() {
             prefs.continuous = on
             if (on) resumeScanning()
         }
+        ui.idSwitch.setOnCheckedChangeListener { _, on ->
+            analyzer?.idMode = on
+            resumeScanning()
+        }
         ui.torchSwitch.setOnCheckedChangeListener { _, on -> camera?.cameraControl?.enableTorch(on) }
         ui.nextButton.setOnClickListener { resumeScanning() }
         ui.sendButton.setOnClickListener { sendManual() }
@@ -80,7 +84,7 @@ class MainActivity : AppCompatActivity() {
         if (pairing) {
             ui.settingsButton.text = "Cancel"
             ui.resultTitle.text = "Point the camera at the QR code on the tablet"
-            listOf(ui.manualInput, ui.sendButton, ui.continuousSwitch).forEach { it.visibility = View.GONE }
+            listOf(ui.manualInput, ui.sendButton, ui.continuousSwitch, ui.idSwitch).forEach { it.visibility = View.GONE }
         }
         if (!hasCameraPermission()) askCamera.launch(Manifest.permission.CAMERA)
     }
@@ -122,7 +126,8 @@ class MainActivity : AppCompatActivity() {
                     )
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
-                val reader = BarcodeAnalyzer { codes -> runOnUiThread { onCodes(codes) } }
+                val reader = BarcodeAnalyzer({ codes -> runOnUiThread { onCodes(codes) } }, { read -> runOnUiThread { onId(read) } })
+                reader.idMode = ui.idSwitch.isChecked
                 analyzer = reader
                 analysis.setAnalyzer(cameraThread, reader)
                 val lens = if (provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) CameraSelector.DEFAULT_BACK_CAMERA
@@ -137,7 +142,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onCodes(codes: List<String>) {
-        if (isFinishing || paused || sending) return
+        if (isFinishing || paused || sending || ui.idSwitch.isChecked) return
         if (pairing) {
             val address = codes.firstOrNull { it.startsWith("http://") && parseTabletAddress(it) != null } ?: return
             vibrate(longArrayOf(0, 80))
@@ -147,6 +152,36 @@ class MainActivity : AppCompatActivity() {
         // A label can carry several codes; prefer the one that holds an NDC
         val code = codes.firstOrNull { NdcParser.ndcOf(it) != null } ?: codes.first()
         if (duplicates.isNew(code, SystemClock.elapsedRealtime())) send(code, "camera")
+    }
+
+    internal fun onId(read: IdRead) {
+        if (isFinishing || paused || sending || !ui.idSwitch.isChecked) return
+        val card = read.card
+        if (card == null) return holdId("ID not accepted", read.problem)
+        if (prefs.host.isEmpty()) return holdId("Not connected", "Tap Settings and enter the laptop or tablet's address.")
+        sending = true
+        show(card.name, "Sending to MedInventory…", R.color.primary, true)
+        val client = ScanClient(prefs.host, prefs.port)
+        network.execute {
+            val outcome = runCatching { client.sendId(card) }
+            runOnUiThread {
+                sending = false
+                if (isDestroyed) return@runOnUiThread
+                outcome.onSuccess { delivered ->
+                    if (delivered) {
+                        ui.idSwitch.isChecked = false // back to medication scanning
+                        show(card.name, "Confirm the name in MedInventory.", R.color.ok, null)
+                    } else holdId("MedInventory is not asking for an ID", "Tap Sign In or Scan ID there, then scan again.")
+                }.onFailure { holdId("Not sent", "MedInventory 1.3.0 or newer did not answer. Check that it is open and on the same network.") }
+            }
+        }
+    }
+
+    // Waits for "Scan Next", so a card left in view does not repeat the same message
+    private fun holdId(title: String, detail: String) {
+        paused = true
+        ui.nextButton.visibility = View.VISIBLE
+        show(title, detail, R.color.error, false)
     }
 
     private fun sendManual() {
@@ -206,7 +241,7 @@ class MainActivity : AppCompatActivity() {
     private fun resumeScanning() {
         paused = false
         ui.nextButton.visibility = View.GONE
-        show(getString(R.string.aim), "", R.color.idle, null)
+        show(getString(if (ui.idSwitch.isChecked) R.string.aim_id else R.string.aim), "", R.color.idle, null)
     }
 
     override fun onDestroy() {
