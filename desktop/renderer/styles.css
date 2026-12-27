@@ -1484,3 +1484,24 @@ html, body {
   flex: 1;
   min-width: 0;
 }
+
+/* Import preview */
+.import-qty .input:disabled { background: transparent; border-color: transparent; color: var(--text-muted, #64748B); }
+.modal-dialog.wide { width: min(860px, calc(100vw - 16px)); }
+.import-summary { margin: 0 0 10px; font-size: 13px; }
+.import-warning { background: var(--warn-soft); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; font-size: 13px; }
+.import-note { font-size: 12px; color: #B45309; margin-top: 3px; }
+.import-table input[type="checkbox"] { width: 20px; height: 20px; }
+.import-qty { display: flex; gap: 6px; }
+.import-qty [data-qty] { width: 84px; }
+.import-qty [data-unit] { width: 96px; }
+.import-problems { margin-top: 12px; font-size: 13px; }
+.import-problems summary { cursor: pointer; font-weight: 700; }
+.import-problems ul { margin: 8px 0 0; padding-left: 18px; }
+.import-problems li { margin-bottom: 4px; overflow-wrap: anywhere; }
+
+@media (max-width: 680px) {
+  .import-table tbody tr { position: relative; padding-left: 44px; }
+  .import-table td { display: block; text-align: left !important; }
+  .import-table td:first-child { position: absolute; left: 12px; top: 12px; border-bottom: none; }
+}

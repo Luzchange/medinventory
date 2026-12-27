@@ -323,6 +323,39 @@ async function handleExportCsv(type, options = {}) {
   };
 }
 
+let openImport = null; // the list being previewed: { id, plan, filename }
+
+async function handleImportOpen() {
+  await custody.requireLabel();
+  let filePath = process.env.MEDINVENTORY_IMPORT_FILE; // stands in for the file picker in automated tests
+  if (!filePath) {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Import Scanned Medications',
+      defaultPath: app.getPath('documents'),
+      properties: ['openFile'],
+      filters: [{ name: 'CSV or text list', extensions: ['csv', 'txt', 'tsv'] }],
+    });
+    if (result.canceled || !result.filePaths.length) return { canceled: true };
+    filePath = result.filePaths[0];
+  }
+  const plan = await service.previewImport(fs.readFileSync(filePath));
+  openImport = { id: String(Date.now()), plan, filename: path.basename(filePath) };
+  return { canceled: false, id: openImport.id, filename: openImport.filename, ...plan };
+}
+
+async function handleImportApply({ id, picks }) {
+  await custody.requireLabel();
+  if (!openImport || openImport.id !== id) throw new Error('This list is out of date. Open the file again.');
+  const { plan, filename } = openImport;
+  openImport = null; // a second click must not add the stock twice
+  try {
+    return await service.applyImport(plan, picks, { filename, log: (tx, detail) => custody.recordEdit('stock_imported', detail, tx) });
+  } catch (err) {
+    openImport = { id, plan, filename }; // nothing was saved, so it can be corrected
+    throw err;
+  }
+}
+
 async function handleBackupDb(options = {}) {
   let targetPath = options.savePath;
   if (!targetPath) {
@@ -463,6 +496,9 @@ function registerIpcHandlers() {
   ipcMain.handle('meds:findByNdc', wrapIpc((ndc) => service.findByNdc(ndc)));
   ipcMain.handle('meds:findByBarcode', wrapIpc((code) => service.findByBarcode(code)));
   ipcMain.handle('meds:lookupBarcode', wrapIpc((rawCode) => service.lookupBarcode(rawCode)));
+
+  ipcMain.handle('import:open', wrapIpc(() => handleImportOpen()));
+  ipcMain.handle('import:apply', wrapIpc((payload) => handleImportApply(payload)));
 
   ipcMain.handle('codes:list', wrapIpc((search) => service.listLocalCodes(search)));
   ipcMain.handle('codes:find', wrapIpc((codeValue) => service.findLocalCode(codeValue)));

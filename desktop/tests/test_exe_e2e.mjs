@@ -343,6 +343,76 @@ async function verifyPhoneId({ cdp, scanUrl }, screenshotDir) {
   console.log('[PASS] Phone ID signs a member in, names the receiver, and both appear in the ledger and log.');
 }
 
+// Import a list of already-scanned medications through the real button and preview
+async function verifyImport({ cdp }, importFile, screenshotDir) {
+  const shot = async (name) => { if (screenshotDir) await cdp.screenshot(path.join(screenshotDir, `${name}.png`)); };
+  const total = async (name) => (await cdp.eval(`return await window.medInventory.meds.list(${JSON.stringify(name)});`)).reduce((n, m) => n + m.quantity, 0);
+  const open = async (text) => {
+    fs.writeFileSync(importFile, text);
+    await cdp.click('#inv-import-btn');
+    await cdp.waitFor('#import-cancel');
+  };
+  const ticks = () => cdp.eval(`return [...document.querySelectorAll('[data-pick]')].map((b) => b.checked);`);
+  const file = 'Name,Dose,Quantity,Unit,Lot,Expiration,Location\nImport Alpha <b>x</b>,5 mg,10,tablets,IA1,2030-01-31,Cab 1\nImport Beta,1 g,4,vials,IB1,2020-01-31,\nImport Gamma,,1.5,,,,\n';
+
+  await cdp.click('#nav-inv');
+  await open(file);
+  assert.deepEqual(await ticks(), [true, true], 'new medications are ticked');
+  assert.equal(await cdp.eval(`return document.querySelectorAll('.import-table b').length;`), 0, 'file text is never treated as HTML');
+  assert.match(await cdp.text('#import-summary'), /3 rows read: 2 medications found, 1 row left out/);
+  assert.match(await cdp.eval(`return document.getElementById('import-problems').textContent;`), /Row 4.*Quantity must be/s);
+  await shot('import-preview');
+  await cdp.click('#import-cancel');
+  assert.equal(await total('Import'), 0, 'cancel saves nothing');
+
+  await open(file);
+  await cdp.fill('[data-import-line="0"] [data-qty]', '0');
+  await cdp.click('#import-confirm');
+  await sleep(300);
+  assert.equal(await total('Import'), 0, 'a bad quantity saves nothing');
+  await cdp.fill('[data-import-line="0"] [data-qty]', '12');
+  // A double click must not add the stock twice
+  await cdp.eval(`const b = document.getElementById('import-confirm'); b.click(); b.click();`);
+  await sleep(700);
+  assert.equal(await total('Import Alpha'), 12);
+  assert.equal(await total('Import Beta'), 4);
+
+  // The same file again starts unticked, and adds only what is ticked
+  await open(file);
+  assert.deepEqual(await ticks(), [false, false], 'lines already in stock are not ticked');
+  await shot('import-again');
+  await cdp.click('[data-import-line="1"] [data-pick]');
+  assert.equal(await cdp.text('#import-confirm'), 'Import 1 Medication');
+  await cdp.click('#import-confirm');
+  await sleep(500);
+  assert.equal(await total('Import Alpha'), 12);
+  assert.equal(await total('Import Beta'), 8);
+
+  // A plain list of scans, on a tablet and in a narrow window
+  await open('300023227301\n300023227301\nIDUS3xxyz1DOE JANE\n');
+  assert.match(await cdp.text('#import-count-warning'), /no quantities/);
+  assert.ok(!(await cdp.text('.import-table')).includes('Lot: LOT-E2E-01'), 'a barcode without a lot is not given one');
+  assert.ok(!(await cdp.eval(`return document.getElementById('modal-dialog').textContent;`)).includes('DOE'));
+  for (const [label, width, height] of [['tablet', 853, 533], ['narrow', 380, 640]]) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1.5, mobile: false });
+    await sleep(250);
+    const over = await cdp.eval(`
+      const body = document.getElementById('modal-body');
+      const button = document.getElementById('import-confirm').getBoundingClientRect();
+      return Math.max(body.scrollWidth - body.clientWidth, button.right - window.innerWidth, button.bottom - window.innerHeight);`);
+    assert.ok(over <= 1, `import preview must fit ${label} (${over})`);
+    await shot(`import-${label}`);
+  }
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
+  await cdp.click('#import-cancel');
+
+  const log = await cdp.eval(`return await window.medInventory.member.log('');`);
+  assert.equal(log.filter((e) => e.action === 'stock_imported').length, 3);
+  assert.equal(cdp.exceptions.length, 0, cdp.exceptions.join('; '));
+  assert.equal(cdp.consoleErrors.length, 0, cdp.consoleErrors.join('; '));
+  console.log('[PASS] Scanned lists import after a preview; cancel, bad quantities, double clicks and repeats never change stock by accident.');
+}
+
 async function main() {
   const exePath = process.argv[2] || path.resolve('medinventory/desktop/dist/win-unpacked/MedInventory.exe');
   const screenshotDir = process.argv[3] || '';
@@ -355,6 +425,8 @@ async function main() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'medinv-exe-e2e-'));
   const dbPath = path.join(tmpDir, 'e2e-medinventory.db');
   const userDataDir = path.join(tmpDir, 'userdata');
+  const importFile = path.join(tmpDir, 'scanned.csv');
+  process.env.MEDINVENTORY_IMPORT_FILE = importFile;
   let session = null;
 
   try {
@@ -810,6 +882,7 @@ async function main() {
     console.log('[PASS] Full restart persistence verified across EXE close & relaunch.');
 
     await verifyDispenseAndScan(session, screenshotDir);
+    await verifyImport(session, importFile, screenshotDir);
     await stopExe(session.child, session.cdp);
     session = null;
     console.log('=== ALL WINDOWS EXE E2E TESTS PASSED AT 100% EFFECTIVENESS ===');

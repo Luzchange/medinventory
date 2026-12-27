@@ -40,8 +40,8 @@ A standalone Windows desktop app lives in `desktop/` and shares the authoritativ
     npm run build:win
 
 Outputs:
-- `desktop/dist/MedInventory-1.3.1-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
-- `desktop/dist/MedInventory-1.3.1-Windows-Portable.exe` (single-file zero-install portable executable)
+- `desktop/dist/MedInventory-1.4.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
+- `desktop/dist/MedInventory-1.4.0-Windows-Portable.exe` (single-file zero-install portable executable)
 - `desktop/dist/win-unpacked/MedInventory.exe` (unpacked fast-launch executable)
 
 Data is stored strictly locally on the device in `%LOCALAPPDATA%\MedInventory\medinventory.db` by default (never roaming profiles), and can be changed anytime inside the app via the header storage chip, **About → Change Storage Folder…**, or **File → Change Local Storage Folder…** (or `--db-path=<path>`). Run verification tests with `npm test` and `node tests/test_exe_e2e.mjs dist/win-unpacked/MedInventory.exe`.
@@ -61,6 +61,22 @@ To clear items already outstanding, tap **Mark All Consumed / Gone** or **Waste 
 An existing `medinventory.db` opens as is. Version 1.3.0 adds one table and one column and changes no existing records.
 
 **Export CSV:** the Stock, Outstanding and Ledger files start with `Name`, `Dose`, `Quantity`, `Expiration`, followed by the other tracking columns. In the Outstanding file, `Quantity` is what is still out.
+
+## Importing Already-Scanned Medication (v1.4.0)
+
+On **Stock**, tap **Import Scanned List** and choose a `.csv` or `.txt` file. The app shows what it found, and nothing is saved until you tap **Import**.
+
+Files it reads:
+- **A stock export** from MedInventory on another computer (**Export CSV** on the On-Hand tab).
+- **A spreadsheet saved as CSV** with a `Name`, `NDC` or `Barcode` column. `Dose`, `Quantity`, `Unit`, `Lot`, `Expiration` and `Location` are used when present. `.xlsx` files must first be saved as CSV.
+- **A plain list of barcodes**, one per line, as a handheld scanner saves them. Each scan counts as 1, so correct the quantity when a package holds more.
+
+Before importing:
+- Medication that may already be in stock starts unticked. Ticking it adds to the same lot, or creates a separate entry when the lot differs or is unknown.
+- Rows with a bad quantity, date or barcode are left out and listed with the reason. ID cards are never imported.
+- Ticked lines are saved together: if one fails, none are added. Each is recorded in **Ledger → Sign-Ins & Edits** under the signed-in member.
+
+Format barcode columns as **Text** in a spreadsheet, or it may shorten the numbers. Up to 5,000 rows per file.
 
 ## Signing In with an ID Card (v1.3.0)
 

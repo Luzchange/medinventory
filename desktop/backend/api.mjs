@@ -37,6 +37,7 @@ import {
   productNdcCandidates,
   packageNdcCandidates,
   lookupDrug,
+  lookupOffline,
   parseGs1,
 } from '../core/ndc.js';
 import {
@@ -46,6 +47,7 @@ import {
   FDA_DB_PACKAGE_COUNT,
 } from '../core/fdaDbInfo.js';
 import { resolveScan } from './scan-match.mjs';
+import { applyImport, decodeImportFile, previewImport } from './import.mjs';
 import {
   buildInventoryBalancesCsv,
   buildMovementHistoryCsv,
@@ -89,7 +91,7 @@ export async function createMedInventoryService(dbFilePath, options = {}) {
   };
   const fetchTimeoutMs = options.fetchTimeoutMs || 8000;
 
-  return {
+  const service = {
     db,
 
     getAppInfo() {
@@ -173,7 +175,8 @@ export async function createMedInventoryService(dbFilePath, options = {}) {
 
     // Offline-first Lookup: 1) Local QR/Barcode Registry -> 2) openFDA NDC (online) ->
     // 3) bundled offline FDA NDC Directory -> 4) Local Medications fallback
-    async lookupBarcode(rawCode) {
+    // offlineFirst tries the bundled directory before the internet; online: false never uses the internet.
+    async lookupBarcode(rawCode, { offlineFirst = false, online = true } = {}) {
       const code = String(rawCode || '').trim();
       if (!code) throw new Error('Please enter or scan a QR code, barcode, or NDC.');
       refuseIdBarcode(code);
@@ -218,10 +221,16 @@ export async function createMedInventoryService(dbFilePath, options = {}) {
       let fdaSource = 'fda';
       let fdaError = null;
       if (candidates.length > 0 || packageNdcCandidates(digits, code).length > 0) {
-        const res = await lookupDrug(code, { getFdaDb, timeoutMs: fetchTimeoutMs });
-        drug = res.drug;
-        fdaSource = res.source;
-        fdaError = res.onlineError;
+        if (offlineFirst || !online) {
+          drug = await lookupOffline(await getFdaDb(), code);
+          fdaSource = 'fda_offline';
+        }
+        if (!drug && online) {
+          const res = await lookupDrug(code, { getFdaDb, timeoutMs: fetchTimeoutMs });
+          drug = res.drug;
+          fdaSource = res.source;
+          fdaError = res.onlineError;
+        }
       }
 
       if (drug) {
@@ -287,6 +296,28 @@ export async function createMedInventoryService(dbFilePath, options = {}) {
         candidates,
         inferredUnit: 'tablets',
       };
+    },
+
+    // Already-scanned medications from a file. The preview changes nothing.
+    async previewImport(bytes) {
+      let online = true;
+      const lookup = async (code) => {
+        try {
+          const res = await service.lookupBarcode(code, { offlineFirst: true, online });
+          if (!res.found) return null;
+          // Stock found by barcode names the drug, but its lot is not necessarily the lot that was scanned
+          if (res.source === 'local_inventory') return { ...res.drug, saved: true, lot_number: '', expiry_date: '', location: '' };
+          return { ...res.drug, saved: res.source === 'local_code' };
+        } catch {
+          online = false; // no internet: do not wait for a timeout on every other code
+          return null;
+        }
+      };
+      return previewImport(db, decodeImportFile(bytes), { lookup });
+    },
+
+    async applyImport(plan, picks, options) {
+      return applyImport(db, plan, picks, options);
     },
 
     // Ledger Operations
@@ -383,4 +414,5 @@ export async function createMedInventoryService(dbFilePath, options = {}) {
       await db.close();
     },
   };
+  return service;
 }

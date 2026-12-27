@@ -690,7 +690,7 @@
     if (cleanup) cleanup();
   }
 
-  function openModal({ title, bodyHtml, buttons = [], onMount, onClose = null, dismissible = true }) {
+  function openModal({ title, bodyHtml, buttons = [], onMount, onClose = null, dismissible = true, wide = false }) {
     runModalCleanup();
     modalCleanup = onClose;
     const backdrop = document.getElementById('modal-backdrop');
@@ -699,6 +699,7 @@
     const footerEl = document.getElementById('modal-footer');
     const closeX = document.getElementById('modal-close-x');
 
+    document.getElementById('modal-dialog').classList.toggle('wide', wide);
     titleEl.textContent = title;
     bodyEl.innerHTML = bodyHtml;
     footerEl.innerHTML = '';
@@ -954,6 +955,105 @@
     } catch (err) {
       showToast(`Export note: ${err.message}`, 'warn');
     }
+  }
+
+  // Preview a file of already-scanned medications, then add the ticked lines to stock
+  async function runStockImport(onDone) {
+    let list;
+    try {
+      list = await api.stockImport.open();
+    } catch (err) {
+      showToast(err.message, 'warn');
+      return;
+    }
+    if (list.canceled) return;
+
+    const inStock = list.lines.filter((l) => l.inStock);
+    const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+    const stockNote = ({ inStock: s }) => {
+      if (!s) return '';
+      const held = `${s.quantity} ${s.stock_unit}`;
+      return `<div class="import-note">${s.exact
+        ? `Already in stock: ${esc(held)}. Tick to add to it.`
+        : `May already be in stock: ${esc(held)}, lot ${esc(s.lot_number || 'N/A')}. Tick to add as a separate entry.`}</div>`;
+    };
+
+    openModal({
+      title: `Import from ${list.filename}`,
+      wide: true,
+      bodyHtml: `
+        <p class="import-summary" id="import-summary">${plural(list.rowCount, 'row')} read: ${plural(list.lines.length, 'medication')} found${inStock.length ? `, ${inStock.length} possibly in stock already` : ''}${list.problems.length ? `, ${plural(list.problems.length, 'row')} left out` : ''}${list.repeated ? `, ${plural(list.repeated, 'repeat scan')} of the same package ignored` : ''}. Nothing is saved until you import.</p>
+        ${!list.hasQuantity && list.lines.length ? '<div class="import-warning" id="import-count-warning"><strong>This file has no quantities.</strong> Each scan counts as 1. Correct the quantity where a package holds more than one unit.</div>' : ''}
+        ${list.lines.length ? `
+          <table class="data-table import-table">
+            <thead><tr><th><input type="checkbox" id="import-all" aria-label="Tick all" /></th><th>Medication</th><th>Lot &amp; Expiry</th><th>Add</th></tr></thead>
+            <tbody>
+              ${list.lines.map((l) => {
+                const st = expiryStatus(l.med.expiry_date);
+                const name = l.med.brand_name || l.med.generic_name || l.med.ndc;
+                return `
+                  <tr data-import-line="${l.index}">
+                    <td><input type="checkbox" data-pick aria-label="Import ${esc(name)}" ${l.inStock ? '' : 'checked'} /></td>
+                    <td><strong>${esc(name)}</strong>
+                      <div class="item-sub">${esc([l.med.strength, l.med.ndc && `NDC ${l.med.ndc}`].filter(Boolean).join(' · '))}</div>
+                      ${stockNote(l)}
+                      ${l.notes.map((n) => `<div class="import-note">${esc(n)}</div>`).join('')}
+                    </td>
+                    <td>Lot: ${esc(l.med.lot_number || 'N/A')}<div><span class="badge ${st.cls}">${esc(st.label)}</span></div>${l.med.location ? `<div class="item-sub">${esc(l.med.location)}</div>` : ''}</td>
+                    <td><div class="import-qty"><input type="number" min="1" step="1" class="input" data-qty aria-label="Quantity of ${esc(name)}" value="${l.quantity}" />
+                      <input type="text" class="input" data-unit aria-label="Unit of ${esc(name)}" value="${esc(l.med.stock_unit)}" ${l.inStock && l.inStock.exact ? 'disabled' : ''} /></div></td>
+                  </tr>`;
+              }).join('')}
+            </tbody>
+          </table>` : ''}
+        ${list.problems.length ? `
+          <details class="import-problems" id="import-problems" ${list.lines.length ? '' : 'open'}>
+            <summary>${plural(list.problems.length, 'row')} left out</summary>
+            <ul>${list.problems.map((p) => `<li><strong>Row ${p.row}</strong>${p.item ? ` (${esc(p.item)})` : ''}: ${esc(p.message)}</li>`).join('')}</ul>
+          </details>` : ''}
+      `,
+      buttons: [
+        { label: list.lines.length ? 'Cancel' : 'Close', cls: 'btn-ghost', id: 'import-cancel' },
+        ...(list.lines.length ? [{
+          label: 'Import',
+          id: 'import-confirm',
+          cls: 'btn-primary',
+          onClick: async (bodyEl) => {
+            const picks = [...bodyEl.querySelectorAll('[data-import-line]')]
+              .filter((tr) => tr.querySelector('[data-pick]').checked)
+              .map((tr) => ({
+                index: Number(tr.dataset.importLine),
+                quantity: tr.querySelector('[data-qty]').value.trim(),
+                stock_unit: tr.querySelector('[data-unit]').value.trim(),
+              }));
+            try {
+              const res = await api.stockImport.apply({ id: list.id, picks });
+              showToast([res.added && `${plural(res.added, 'medication')} added`, res.increased && `${plural(res.increased, 'quantity', 'quantities')} increased`].filter(Boolean).join(', ') + '.', 'ok');
+            } catch (err) {
+              showToast(err.message, 'error');
+              return false;
+            }
+            await onDone();
+            await refreshBadges();
+          },
+        }] : []),
+      ],
+      onMount: (bodyEl) => {
+        const boxes = [...bodyEl.querySelectorAll('[data-pick]')];
+        const all = bodyEl.querySelector('#import-all');
+        if (!all) return;
+        const update = () => {
+          const n = boxes.filter((b) => b.checked).length;
+          all.checked = n === boxes.length;
+          all.indeterminate = n > 0 && n < boxes.length;
+          const btn = document.getElementById('import-confirm');
+          btn.textContent = n ? `Import ${plural(n, 'Medication')}` : 'Import';
+        };
+        all.addEventListener('change', () => { boxes.forEach((b) => { b.checked = all.checked; }); update(); });
+        boxes.forEach((b) => b.addEventListener('change', update));
+        update();
+      },
+    });
   }
 
   async function runBackupDb() {
@@ -2081,6 +2181,7 @@
             ? `<button class="btn btn-primary" id="inv-add-local-code-btn">+ Register Local QR / Barcode</button>
                <button class="btn btn-outline" id="inv-export-codes-btn">Export Codes CSV</button>`
             : `<button class="btn btn-primary" id="inv-add-btn">+ Scan / Add Medication</button>
+               <button class="btn btn-outline" id="inv-import-btn">Import Scanned List</button>
                <button class="btn btn-outline" id="inv-export-btn">Export CSV</button>`}
         </div>
       </div>
@@ -2420,6 +2521,11 @@
     });
     const addBtn = main.querySelector('#inv-add-btn');
     if (addBtn) addBtn.addEventListener('click', () => navigate('scan'));
+    const importBtn = main.querySelector('#inv-import-btn');
+    if (importBtn) importBtn.addEventListener('click', () => runStockImport(() => {
+      state.invSearch = searchEl.value = ''; // show what was just added
+      return loadList();
+    }));
     const exportBtn = main.querySelector('#inv-export-btn');
     if (exportBtn) exportBtn.addEventListener('click', () => runCsvExport('balances'));
     const addLcBtn = main.querySelector('#inv-add-local-code-btn');
@@ -2515,7 +2621,7 @@
 
     async function loadSignIns() {
       const rows = (await api.member.log(state.histSearch)).slice(0, 300);
-      const actions = { sign_in: 'Signed in', sign_out: 'Signed out', auto_sign_out: 'Signed out (idle)', app_closed: 'Signed out (app closed)', code_added: 'Barcode added', code_edited: 'Barcode edited', code_deleted: 'Barcode deleted', stock_added: 'Stock added', stock_edited: 'Stock edited', stock_deleted: 'Stock deleted' };
+      const actions = { sign_in: 'Signed in', sign_out: 'Signed out', auto_sign_out: 'Signed out (idle)', app_closed: 'Signed out (app closed)', code_added: 'Barcode added', code_edited: 'Barcode edited', code_deleted: 'Barcode deleted', stock_added: 'Stock added', stock_imported: 'Stock imported', stock_edited: 'Stock edited', stock_deleted: 'Stock deleted' };
       const methods = { camera: 'ID scanned, this computer', phone: 'ID scanned, phone', phone_text: 'Printed name, phone', typed: 'Typed, ID not scanned' };
       listEl.innerHTML = !rows.length ? '<div class="empty-state">No entries found.</div>' : rows.map((l) => `
         <div class="card" style="margin-bottom:8px">
