@@ -43,7 +43,12 @@ if (!destStat || destStat.size !== srcStat.size || destStat.mtimeMs < srcStat.mt
   console.log(`[sync-core] Copied offline FDA database (${(srcStat.size / 1048576).toFixed(1)} MB)`);
 }
 
-// Copy @zxing/browser UMD bundle for offline webcam barcode scanning if installed
+// Camera barcode reader (ZXing C++ compiled to WebAssembly)
+const readerDist = path.join(desktopRoot, 'node_modules', 'zxing-wasm', 'dist');
+fs.copyFileSync(path.join(readerDist, 'iife', 'reader', 'index.js'), path.join(vendorDir, 'zxing-reader.js'));
+fs.copyFileSync(path.join(readerDist, 'reader', 'zxing_reader.wasm'), path.join(vendorDir, 'zxing_reader.wasm'));
+
+// Copy the @zxing/browser UMD bundle, which draws the QR labels
 const zxingCandidates = [
   path.join(desktopRoot, 'node_modules', '@zxing', 'browser', 'umd', 'zxing-browser.min.js'),
   path.join(desktopRoot, 'node_modules', '@zxing', 'browser', 'umd', 'index.min.js'),

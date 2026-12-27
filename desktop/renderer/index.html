@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self';" />
   <title>MedInventory — Clinical Drug Inventory &amp; Chain of Custody</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
@@ -75,7 +75,7 @@
 
         <button type="button" class="sidebar-footer sidebar-footer-btn" id="btn-sidebar-about" title="View About Developer & Compliance Disclaimer">
           <div class="footer-note">About Developer</div>
-          <div class="footer-sub">Developed by Guru · Compliance Notice</div>
+          <div class="footer-sub">Developed by Guru C³ · Compliance Notice</div>
         </button>
       </aside>
 
@@ -101,6 +101,8 @@
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <script src="./vendor/zxing-browser.min.js"></script>
+  <script src="./vendor/zxing-reader.js"></script>
+  <script src="./camera.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

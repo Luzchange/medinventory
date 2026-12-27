@@ -34,7 +34,6 @@
     scanForm: null,
     webcamActive: false,
     webcamControls: null,
-    webcamStream: null,
     webcamDeviceId: '',
     // Phone scanner
     lastPhoneScan: null,
@@ -511,7 +510,7 @@
           <div>
             <div class="item-title" style="font-size:18px">MedInventory (JMAS MedInv)</div>
             <div class="item-sub">Clinical Drug Inventory &amp; Chain of Custody · v${esc(version)}</div>
-            <div class="about-dev-badge">Developed by Guru</div>
+            <div class="about-dev-badge">Developed by Guru C³</div>
           </div>
         </div>
 
@@ -796,35 +795,33 @@
       el('id-again').classList.add('hidden');
       el('id-status').textContent = 'Starting camera…';
       try {
-        // The bars are fine: the default 640x480 is too coarse to separate them
-        const video = { width: { ideal: 1920 }, height: { ideal: 1080 }, ...(state.idCameraId ? { deviceId: { exact: state.idCameraId } } : {}) };
-        let busy = false;
-        const started = await new window.ZXingBrowser.BrowserPDF417Reader().decodeFromConstraints({ video }, el('id-video'), async (result) => {
-          if (!result || busy || stale()) return;
-          busy = true;
-          try {
-            const person = await api.member.readCard(result.getText());
-            if (!stale()) showCard(person);
-          } catch (err) {
-            if (!stale()) el('id-status').textContent = err.message;
-          }
-          busy = false;
+        controls = window.BarcodeCamera.start({
+          video: el('id-video'),
+          deviceId: state.idCameraId,
+          formats: ['PDF417'],
+          onStatus: (message) => { if (!stale()) el('id-status').textContent = message; },
+          onRead: async (text) => {
+            try {
+              const person = await api.member.readCard(text);
+              if (!stale()) showCard(person);
+              return true;
+            } catch (err) {
+              if (!stale()) el('id-status').textContent = err.message;
+              return false;
+            }
+          },
         });
-        if (stale()) return started.stop();
-        controls = started;
-        el('id-status').textContent = 'Fill the frame with the barcode on the ID and hold still.';
-        const devices = await window.ZXingBrowser.BrowserCodeReader.listVideoInputDevices();
-        if (stale() || devices.length < 2) return;
-        const active = el('id-video').srcObject.getVideoTracks()[0].getSettings().deviceId;
-        el('id-camera-select').innerHTML = devices.map((d, i) =>
-          `<option value="${esc(d.deviceId)}" ${d.deviceId === active ? 'selected' : ''}>${esc(d.label || `Camera ${i + 1}`)}</option>`).join('');
+        const camera = await controls.started;
+        if (stale() || !camera || camera.cameras.length < 2) return;
+        el('id-camera-select').innerHTML = camera.cameras.map((d, i) =>
+          `<option value="${esc(d.deviceId)}" ${d.deviceId === camera.deviceId ? 'selected' : ''}>${esc(d.label || `Camera ${i + 1}`)}</option>`).join('');
         el('id-camera-select').classList.remove('hidden');
-      } catch {
+      } catch (err) {
         if (stale()) return;
         state.idCameraId = '';
         el('id-camera').classList.add('hidden');
         el('id-again').classList.remove('hidden');
-        el('id-status').textContent = 'No camera is available. Use the phone scanner, or type the name.';
+        el('id-status').textContent = `${err.message} You can also use the phone scanner, or type the name.`;
       }
     }
 
@@ -912,16 +909,8 @@
   // ---------------- Webcam Cleanup ----------------
   function stopWebcam() {
     state.webcamActive = false;
-    if (state.webcamControls && typeof state.webcamControls.stop === 'function') {
-      try { state.webcamControls.stop(); } catch {}
-    }
+    if (state.webcamControls) state.webcamControls.stop();
     state.webcamControls = null;
-    if (state.webcamStream) {
-      try {
-        state.webcamStream.getTracks().forEach((t) => t.stop());
-      } catch {}
-      state.webcamStream = null;
-    }
   }
 
   // ---------------- Sidebar Badges & Global Actions ----------------
@@ -972,16 +961,22 @@
       bodyHtml: `
         <p style="margin-top:0">Saved as <strong id="email-file">${esc(report.filename)}</strong> in Documents, MedInventory Reports.</p>
         <ol class="email-steps">
+          <li>
+            <label class="label" for="email-to">Send to</label>
+            <input type="text" class="input" id="email-to" value="${esc(report.savedTo)}" placeholder="name@example.com" maxlength="500" autocomplete="off" spellcheck="false" />
+            <div class="item-sub">Separate several addresses with commas, or leave blank to add them in Gmail.</div>
+            <label class="email-remember"><input type="checkbox" id="email-remember" checked /> Remember for next time on this computer</label>
+          </li>
           <li><button class="btn btn-primary btn-sm" id="email-open">Open Gmail Draft</button><div class="item-sub">Opens in your browser. Sign in to Gmail if it asks.</div></li>
           <li><button class="btn btn-outline btn-sm" id="email-show">Show File</button><div class="item-sub">Drag the highlighted file onto the draft, or use the paperclip in Gmail.</div></li>
-          <li>Add the recipient, check that the file is attached, and press Send in Gmail.</li>
+          <li>Check the address and that the file is attached, then press Send in Gmail.</li>
         </ol>
         <div class="import-warning" style="margin-bottom:0">The report can include staff names. Send it only to people allowed to have it.</div>
       `,
       buttons: [{ label: 'Done', cls: 'btn-ghost', id: 'email-done' }],
       onMount: (bodyEl) => {
         const run = (id, fn) => bodyEl.querySelector(id).addEventListener('click', () => fn().catch((err) => showToast(err.message, 'error')));
-        run('#email-open', () => api.email.openDraft());
+        run('#email-open', () => api.email.openDraft({ to: bodyEl.querySelector('#email-to').value, remember: bodyEl.querySelector('#email-remember').checked }));
         run('#email-show', () => api.app.showInFolder(report.path));
       },
     });
@@ -2785,7 +2780,7 @@
 
     async function loadSignIns() {
       const rows = (await api.member.log(state.histSearch)).slice(0, 300);
-      const actions = { sign_in: 'Signed in', sign_out: 'Signed out', auto_sign_out: 'Signed out (idle)', app_closed: 'Signed out (app closed)', code_added: 'Barcode added', code_edited: 'Barcode edited', code_deleted: 'Barcode deleted', stock_added: 'Stock added', stock_imported: 'Stock imported', count_started: 'Count started', count_finished: 'Count finished', email_prepared: 'Report prepared for email', stock_edited: 'Stock edited', stock_deleted: 'Stock deleted' };
+      const actions = { sign_in: 'Signed in', sign_out: 'Signed out', auto_sign_out: 'Signed out (idle)', app_closed: 'Signed out (app closed)', code_added: 'Barcode added', code_edited: 'Barcode edited', code_deleted: 'Barcode deleted', stock_added: 'Stock added', stock_imported: 'Stock imported', count_started: 'Count started', count_finished: 'Count finished', email_prepared: 'Report prepared for email', email_draft: 'Email draft opened', stock_edited: 'Stock edited', stock_deleted: 'Stock deleted' };
       const methods = { camera: 'ID scanned, this computer', phone: 'ID scanned, phone', phone_text: 'Printed name, phone', typed: 'Typed, ID not scanned' };
       listEl.innerHTML = !rows.length ? '<div class="empty-state">No entries found.</div>' : rows.map((l) => `
         <div class="card" style="margin-bottom:8px">
@@ -2967,7 +2962,12 @@
       statusEl.innerHTML = `<div class="banner">Looking up <span class="mono"><strong>${esc(code)}</strong></span> against the FDA NDC directory (online, then offline)…</div>`;
       try {
         const res = await api.meds.lookupBarcode(code);
-        stopWebcam();
+        if (!inputEl.isConnected) return; // the user has moved to another screen
+        if (state.webcamActive) {
+          stopWebcam();
+          showCamera(false);
+          camStatusEl.textContent = 'Camera stopped.';
+        }
         if (res.found && res.drug) {
           state.scanDrug = {
             ...res.drug,
@@ -3056,71 +3056,51 @@
     const deviceRow = main.querySelector('#webcam-device-row');
     const deviceSelect = main.querySelector('#webcam-device-select');
 
-    async function startWebcam() {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        camStatusEl.textContent = 'Webcam API is unavailable on this device. Use a USB barcode scanner or manual NDC entry.';
-        return;
-      }
-      if (!window.ZXingBrowser || !window.ZXingBrowser.BrowserMultiFormatReader) {
-        camStatusEl.textContent = 'Barcode decoder bundle unavailable. Use USB barcode scanner or manual entry.';
-        return;
-      }
-      camStatusEl.textContent = 'Starting camera...';
-      try {
-        // Every format except PDF417, which is on ID cards and not on medication
-        const { BrowserMultiFormatReader, BarcodeFormat } = window.ZXingBrowser;
-        const reader = new BrowserMultiFormatReader(new Map());
-        reader.possibleFormats = Object.values(BarcodeFormat).filter((f) => typeof f === 'number' && f !== BarcodeFormat.PDF_417);
-        const devices = await window.ZXingBrowser.BrowserCodeReader.listVideoInputDevices();
-        if (!devices || !devices.length) {
-          camStatusEl.textContent = 'No camera detected on this Windows tablet/PC. Use the built-in barcode reader or manual NDC entry.';
-          return;
-        }
-        // Prefer rear/back camera automatically on Windows tablets (e.g., Panasonic Toughpad FZ-M1)
-        const rearCam = devices.find((d) => /back|rear|environment/i.test(d.label || ''));
-        const chosenId = state.webcamDeviceId || (rearCam ? rearCam.deviceId : devices[0].deviceId);
-        state.webcamDeviceId = chosenId;
-        if (devices.length > 1) {
-          deviceRow.style.display = 'block';
-          deviceSelect.innerHTML = devices.map((d, i) =>
-            `<option value="${esc(d.deviceId)}" ${d.deviceId === chosenId ? 'selected' : ''}>${esc(d.label || `Camera ${i + 1}`)}</option>`
-          ).join('');
-        }
-        state.webcamActive = true;
-        toggleBtn.textContent = 'Stop Camera';
-        placeholderEl.classList.add('hidden');
-        videoEl.classList.remove('hidden');
-        reticleEl.classList.remove('hidden');
-        camStatusEl.textContent = 'Camera active — hold medication barcode inside the blue frame.';
+    function showCamera(on) {
+      toggleBtn.textContent = on ? 'Stop Camera' : 'Start Camera';
+      placeholderEl.classList.toggle('hidden', on);
+      videoEl.classList.toggle('hidden', !on);
+      reticleEl.classList.toggle('hidden', !on);
+    }
 
-        let scanLocked = false;
-        const controls = await reader.decodeFromVideoDevice(chosenId, videoEl, (result) => {
-          if (result && !scanLocked) {
-            scanLocked = true;
-            const decodedText = result.getText();
-            stopWebcam();
-            doLookup(decodedText);
-          }
-        });
-        state.webcamControls = controls;
-        state.webcamStream = videoEl.srcObject || null;
+    async function startWebcam() {
+      stopWebcam();
+      state.webcamActive = true;
+      showCamera(true);
+      camStatusEl.textContent = 'Starting camera…';
+      const controls = window.BarcodeCamera.start({
+        video: videoEl,
+        deviceId: state.webcamDeviceId,
+        onStatus: (message) => { camStatusEl.textContent = message; },
+        onRead: (text) => {
+          stopWebcam();
+          showCamera(false);
+          camStatusEl.textContent = 'Barcode read.';
+          doLookup(text);
+          return true;
+        },
+      });
+      state.webcamControls = controls;
+      try {
+        const camera = await controls.started;
+        if (!camera || state.webcamControls !== controls || camera.cameras.length < 2) return;
+        deviceRow.style.display = 'block';
+        deviceSelect.innerHTML = camera.cameras.map((d, i) =>
+          `<option value="${esc(d.deviceId)}" ${d.deviceId === camera.deviceId ? 'selected' : ''}>${esc(d.label || `Camera ${i + 1}`)}</option>`
+        ).join('');
       } catch (err) {
+        if (state.webcamControls !== controls) return;
         stopWebcam();
-        placeholderEl.classList.remove('hidden');
-        videoEl.classList.add('hidden');
-        reticleEl.classList.add('hidden');
-        toggleBtn.textContent = 'Start Camera';
-        camStatusEl.textContent = `Camera unavailable: ${err.message || err}`;
+        state.webcamDeviceId = '';
+        showCamera(false);
+        camStatusEl.textContent = `${err.message} You can also use the phone or a USB scanner, or type the number.`;
       }
     }
 
     toggleBtn.addEventListener('click', () => {
       if (state.webcamActive) {
         stopWebcam();
-        placeholderEl.classList.remove('hidden');
-        videoEl.classList.add('hidden');
-        reticleEl.classList.add('hidden');
-        toggleBtn.textContent = 'Start Camera';
+        showCamera(false);
         camStatusEl.textContent = 'Camera stopped.';
       } else {
         startWebcam();
@@ -3129,10 +3109,7 @@
 
     deviceSelect.addEventListener('change', () => {
       state.webcamDeviceId = deviceSelect.value;
-      if (state.webcamActive) {
-        stopWebcam();
-        startWebcam();
-      }
+      if (state.webcamActive) startWebcam();
     });
   }
 

@@ -1,7 +1,7 @@
 {
   "name": "medinventory-desktop",
   "productName": "MedInventory",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "author": "Guru",
   "description": "MedInventory — Clinical Drug Inventory & Chain of Custody for Windows",
   "main": "main.cjs",
@@ -23,7 +23,8 @@
   },
   "devDependencies": {
     "electron": "33.4.11",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "zxing-wasm": "^3.1.9"
   },
   "build": {
     "appId": "com.medinventory.desktop",

@@ -40,8 +40,8 @@ A standalone Windows desktop app lives in `desktop/` and shares the authoritativ
     npm run build:win
 
 Outputs:
-- `desktop/dist/MedInventory-1.5.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
-- `desktop/dist/MedInventory-1.5.0-Windows-Portable.exe` (single-file zero-install portable executable)
+- `desktop/dist/MedInventory-1.6.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
+- `desktop/dist/MedInventory-1.6.0-Windows-Portable.exe` (single-file zero-install portable executable)
 - `desktop/dist/win-unpacked/MedInventory.exe` (unpacked fast-launch executable)
 
 Data is stored strictly locally on the device in `%LOCALAPPDATA%\MedInventory\medinventory.db` by default (never roaming profiles), and can be changed anytime inside the app via the header storage chip, **About → Change Storage Folder…**, or **File → Change Local Storage Folder…** (or `--db-path=<path>`). Run verification tests with `npm test` and `node tests/test_exe_e2e.mjs dist/win-unpacked/MedInventory.exe`.
@@ -89,9 +89,19 @@ Format barcode columns as **Text** in a spreadsheet, or it may shorten the numbe
 
 **Export CSV** on a finished count lists each medication with `counted_by`, `id_check`, `counted_at`, `quantity_on_record`, `difference` and `result`. Recounts stay in the report as `Counted again`. The stock export also shows the last counted quantity, who counted it and when.
 
-**Email** on a finished count or the On-Hand tab saves the report in `Documents\MedInventory Reports`. Tap **Open Gmail Draft**, then **Show File**, drag the file onto the draft, add the recipient and send. Gmail links cannot attach files, and the app stores no email password. Check that your unit allows these reports to be sent by email.
+**Email** on a finished count or the On-Hand tab saves the report in `Documents\MedInventory Reports`. From version 1.6.0, type any address under **Send to**, or several separated by commas; leave it empty to add it in Gmail. **Remember for next time** keeps the address on this computer only. Tap **Open Gmail Draft**, then **Show File**, drag the file onto the draft and send. Gmail links cannot attach files, and the app stores no email password. Check that your unit allows these reports to be sent by email.
 
 Version 1.5.0 adds two tables and changes no existing records.
+
+## Scanning with a Laptop Camera (v1.6.0)
+
+On **Scan**, tap **Start Camera**. Laptop cameras cannot focus up close, so:
+
+- Hold the barcode flat inside the blue frame, 6 to 10 inches from the camera, in good light. If it looks blurry, move it back.
+- If the picture is black, open the privacy cover or press the camera key on the keyboard.
+- If the camera does not start, close Teams, Zoom or other apps that use it, and check **Settings → Privacy & security → Camera → Let desktop apps access your camera**.
+
+Very small barcodes may still need the phone scanner or typing. A code counts only when two pictures agree. Pictures stay on the computer.
 
 ## Signing In with an ID Card (v1.3.0)
 
@@ -101,7 +111,7 @@ Checking out, returning, reconciling, and editing stock or saved barcodes need a
 
 1. Open MedInventory. The **Sign In with ID** window opens; later, use **Sign In** or your name in the top bar.
 2. Scan the ID, one of two ways:
-   - **Laptop camera:** hold the wide barcode flat and close to the camera. It is on the front of a CAC, and on the back of dependent and retiree IDs and driver's licenses.
+   - **Laptop camera:** hold the wide barcode flat, 6 to 10 inches from the camera. It is on the front of a CAC, and on the back of dependent and retiree IDs and driver's licenses.
    - **Phone:** in MedInventory Scanner 1.1.1 or later, turn on **ID Card** and point it at the card. If it finds no barcode, it reads the printed name on the front.
 3. Check the name and tap **Sign In**.
 
