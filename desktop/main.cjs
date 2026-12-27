@@ -356,6 +356,43 @@ async function handleImportApply({ id, picks }) {
   }
 }
 
+// The member's name comes from the sign-in, never from the window
+const asCounter = (fn) => wrapIpc(async (payload) => {
+  const by = await custody.requireLabel();
+  return fn(payload, { by, method: custody.current().method, log: (tx, action, detail) => custody.recordEdit(action, detail, tx) });
+});
+
+const EMAIL_REPORTS = { balances: 'stock report', count: 'inventory count report' };
+let emailDraft = null; // Gmail address for the report saved last
+
+// Gmail links cannot carry an attachment, so the report is saved and the member drags it onto the draft.
+// The link stays in the browser history, so it holds no names or medications.
+async function handleEmailPrepare(type, filters) {
+  await custody.requireLabel();
+  if (!EMAIL_REPORTS[type]) throw new Error('Only the stock and inventory count reports can be emailed.');
+  const report = await service.buildCsvReport(type, filters || {});
+  const dir = process.env.MEDINVENTORY_REPORT_DIR || path.join(app.getPath('documents'), 'MedInventory Reports');
+  const base = report.defaultFilename.replace(/\.csv$/, '');
+  let target = path.join(dir, `${base}.csv`);
+  for (let n = 2; fs.existsSync(target); n += 1) target = path.join(dir, `${base} (${n}).csv`);
+  const saved = service.writeCsvFile(target, report.content);
+  const filename = path.basename(saved.path);
+  await custody.recordEdit('email_prepared', filename);
+  const query = new URLSearchParams({
+    view: 'cm', fs: '1', su: `MedInventory ${EMAIL_REPORTS[type]}`, body: `The ${EMAIL_REPORTS[type]} is attached: ${filename}`,
+  });
+  emailDraft = `https://mail.google.com/mail/?${query}`;
+  return { path: saved.path, filename };
+}
+
+async function handleEmailOpenDraft() {
+  if (!emailDraft) throw new Error('Create the report first.');
+  // Automated tests check the link without opening a browser
+  if (process.env.MEDINVENTORY_REPORT_DIR) return { url: emailDraft };
+  await shell.openExternal(emailDraft);
+  return { opened: true };
+}
+
 async function handleBackupDb(options = {}) {
   let targetPath = options.savePath;
   if (!targetPath) {
@@ -499,6 +536,13 @@ function registerIpcHandlers() {
 
   ipcMain.handle('import:open', wrapIpc(() => handleImportOpen()));
   ipcMain.handle('import:apply', wrapIpc((payload) => handleImportApply(payload)));
+
+  ipcMain.handle('count:list', wrapIpc(() => service.getCounts()));
+  ipcMain.handle('count:start', asCounter((_payload, who) => service.startCount(who)));
+  ipcMain.handle('count:save', asCounter((payload, who) => service.saveCountLine(payload, who)));
+  ipcMain.handle('count:finish', asCounter((id, who) => service.finishCount(id, who)));
+  ipcMain.handle('email:prepare', wrapIpc((type, filters) => handleEmailPrepare(type, filters)));
+  ipcMain.handle('email:openDraft', wrapIpc(() => handleEmailOpenDraft()));
 
   ipcMain.handle('codes:list', wrapIpc((search) => service.listLocalCodes(search)));
   ipcMain.handle('codes:find', wrapIpc((codeValue) => service.findLocalCode(codeValue)));

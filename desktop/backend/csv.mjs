@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { listMedications, listLocalCodes } from './db.mjs';
+import { getFinishedCount, lastCounts } from './count.mjs';
 import { listOutstandingCheckouts, listInventoryEvents } from '../core/ledger.js';
 
 export const esc = (v) => {
@@ -15,6 +16,13 @@ export const BALANCES_COLUMNS = [
   'id', 'ndc', 'barcode', 'brand_name', 'generic_name', 'dosage_form',
   'route', 'labeler', 'package_description', 'stock_unit',
   'quantity_quarantined', 'lot_number', 'location', 'notes', 'updated_at',
+  'last_counted_quantity', 'last_counted_by', 'last_counted_at',
+];
+
+export const COUNT_COLUMNS = [
+  'Name', 'Dose', 'Quantity', 'Expiration',
+  'lot_number', 'stock_unit', 'quantity_on_record', 'difference', 'result', 'stock_corrected', 'counted_by', 'id_check', 'counted_at',
+  'note', 'ndc', 'location', 'count_id', 'started_by', 'started_at', 'finished_by', 'finished_at',
 ];
 
 export const MOVEMENT_COLUMNS = [
@@ -58,6 +66,8 @@ export async function buildInventoryBalancesCsv(db) {
     qMap[r.medication_id] = Number(r.q_sum || 0);
   });
 
+  const counts = await lastCounts(db);
+  const counted = (m) => counts.get(m.id) || {};
   const rows = meds.map((m) => ({
     Name: m.brand_name || m.generic_name || m.ndc || `Med #${m.id}`,
     Dose: m.strength,
@@ -78,6 +88,9 @@ export async function buildInventoryBalancesCsv(db) {
     location: m.location,
     notes: m.notes,
     updated_at: m.updated_at,
+    last_counted_quantity: counted(m).counted,
+    last_counted_by: counted(m).counted_by,
+    last_counted_at: counted(m).counted_at,
   }));
 
   const stamp = new Date().toISOString().slice(0, 10);
@@ -85,6 +98,41 @@ export async function buildInventoryBalancesCsv(db) {
     defaultFilename: `inventory-balances-${stamp}.csv`,
     rowCount: rows.length,
     content: '\uFEFF' + buildCsv(BALANCES_COLUMNS, rows),
+  };
+}
+
+const ID_CHECK = { camera: 'ID scanned', phone: 'ID scanned by phone', phone_text: 'Printed name, barcode not read', typed: 'Typed, ID not scanned' };
+
+export async function buildInventoryCountCsv(db, { countId } = {}) {
+  const count = await getFinishedCount(db, countId);
+  const rows = count.lines.map((l) => ({
+    Name: l.name,
+    Dose: l.strength,
+    Quantity: l.counted,
+    Expiration: l.expiry_date,
+    lot_number: l.lot_number,
+    stock_unit: l.stock_unit,
+    quantity_on_record: l.expected,
+    // As text, or the formula guard would put a quote before every minus sign
+    difference: l.counted === null ? '' : `${Math.abs(l.counted - l.expected)}${l.counted < l.expected ? ' short' : l.counted > l.expected ? ' over' : ''}`,
+    result: l.result,
+    stock_corrected: l.corrected ? 'yes' : '',
+    counted_by: l.counted_by,
+    id_check: ID_CHECK[l.method] || '',
+    counted_at: l.counted_at,
+    note: l.note,
+    ndc: l.ndc,
+    location: l.location,
+    count_id: count.id,
+    started_by: count.started_by,
+    started_at: count.started_at,
+    finished_by: count.finished_by,
+    finished_at: count.finished_at,
+  }));
+  return {
+    defaultFilename: `inventory-count-${count.id}-${count.finished_at.slice(0, 10)}.csv`,
+    rowCount: rows.length,
+    content: '\uFEFF' + buildCsv(COUNT_COLUMNS, rows),
   };
 }
 

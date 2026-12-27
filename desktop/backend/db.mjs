@@ -183,6 +183,36 @@ const SCHEMA_SQL = `
     method TEXT NOT NULL,
     logged_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
+
+  -- Inventory counts. Each line keeps the medication as it was when counted, so later edits do not change a finished count.
+  CREATE TABLE IF NOT EXISTS inventory_counts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_by TEXT NOT NULL,
+    started_at TEXT NOT NULL DEFAULT (datetime('now')),
+    finished_by TEXT,
+    finished_at TEXT
+  );
+  CREATE TABLE IF NOT EXISTS inventory_count_lines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    count_id INTEGER NOT NULL,
+    medication_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    strength TEXT,
+    ndc TEXT,
+    lot_number TEXT,
+    expiry_date TEXT,
+    location TEXT,
+    stock_unit TEXT NOT NULL,
+    expected INTEGER NOT NULL,
+    counted INTEGER, -- NULL: not counted
+    counted_by TEXT,
+    method TEXT,
+    corrected INTEGER NOT NULL DEFAULT 0,
+    note TEXT,
+    counted_at TEXT,
+    FOREIGN KEY (count_id) REFERENCES inventory_counts(id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_count_lines_count ON inventory_count_lines(count_id, medication_id);
 `;
 
 // Opens a bundled read-only SQLite database (e.g. the offline FDA NDC Directory).
