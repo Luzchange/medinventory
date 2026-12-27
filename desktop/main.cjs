@@ -363,10 +363,27 @@ const asCounter = (fn) => wrapIpc(async (payload) => {
 });
 
 const EMAIL_REPORTS = { balances: 'stock report', count: 'inventory count report' };
-let emailDraft = null; // Gmail address for the report saved last
+let emailReport = null; // the report saved last
+const getEmailConfigPath = () => path.join(getDefaultLocalDataDir(), 'email-config.json');
+
+function readEmailTo() {
+  try {
+    return String(JSON.parse(fs.readFileSync(getEmailConfigPath(), 'utf8')).to || '');
+  } catch {
+    return '';
+  }
+}
+
+function parseEmailTo(raw) {
+  const list = String(raw || '').split(/[\s,;]+/).filter(Boolean);
+  const bad = list.find((a) => !/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>".]{2,}$/.test(a));
+  if (bad) throw new Error(`"${bad}" is not a complete email address.`);
+  if (list.length > 10) throw new Error('Enter up to 10 email addresses.');
+  return list.join(',');
+}
 
 // Gmail links cannot carry an attachment, so the report is saved and the member drags it onto the draft.
-// The link stays in the browser history, so it holds no names or medications.
+// The link stays in the browser history, so it holds no staff names or medications.
 async function handleEmailPrepare(type, filters) {
   await custody.requireLabel();
   if (!EMAIL_REPORTS[type]) throw new Error('Only the stock and inventory count reports can be emailed.');
@@ -378,19 +395,25 @@ async function handleEmailPrepare(type, filters) {
   const saved = service.writeCsvFile(target, report.content);
   const filename = path.basename(saved.path);
   await custody.recordEdit('email_prepared', filename);
-  const query = new URLSearchParams({
-    view: 'cm', fs: '1', su: `MedInventory ${EMAIL_REPORTS[type]}`, body: `The ${EMAIL_REPORTS[type]} is attached: ${filename}`,
-  });
-  emailDraft = `https://mail.google.com/mail/?${query}`;
-  return { path: saved.path, filename };
+  emailReport = { filename, title: EMAIL_REPORTS[type] };
+  return { path: saved.path, filename, savedTo: readEmailTo() };
 }
 
-async function handleEmailOpenDraft() {
-  if (!emailDraft) throw new Error('Create the report first.');
+async function handleEmailOpenDraft({ to = '', remember = false } = {}) {
+  await custody.requireLabel();
+  if (!emailReport) throw new Error('Create the report first.');
+  const { filename, title } = emailReport;
+  const recipients = parseEmailTo(to);
+  fs.mkdirSync(path.dirname(getEmailConfigPath()), { recursive: true });
+  fs.writeFileSync(getEmailConfigPath(), `${JSON.stringify({ to: remember ? recipients : '' })}\n`, 'utf8');
+  const query = new URLSearchParams({
+    view: 'cm', fs: '1', ...(recipients && { to: recipients }), su: `MedInventory ${title}`, body: `The ${title} is attached: ${filename}`,
+  });
+  const url = `https://mail.google.com/mail/?${query}`;
   // Automated tests check the link without opening a browser
-  if (process.env.MEDINVENTORY_REPORT_DIR) return { url: emailDraft };
-  await shell.openExternal(emailDraft);
-  return { opened: true };
+  if (!process.env.MEDINVENTORY_REPORT_DIR) await shell.openExternal(url);
+  await custody.recordEdit('email_draft', `${filename}${recipients ? ` to ${recipients.replaceAll(',', ', ')}` : ''}`);
+  return process.env.MEDINVENTORY_REPORT_DIR ? { url } : { opened: true };
 }
 
 async function handleBackupDb(options = {}) {
@@ -505,6 +528,8 @@ function buildAppMenu() {
 }
 
 function registerIpcHandlers() {
+  // A file:// page cannot fetch the reader itself
+  ipcMain.handle('app:barcodeReader', wrapIpc(() => fs.promises.readFile(path.join(__dirname, 'renderer', 'vendor', 'zxing_reader.wasm'))));
   ipcMain.handle('app:info', wrapIpc(() => getExtendedAppInfo()));
   ipcMain.handle('app:openDataFolder', wrapIpc(() => {
     const dbPath = service.getAppInfo().dbFilePath;
@@ -542,7 +567,7 @@ function registerIpcHandlers() {
   ipcMain.handle('count:save', asCounter((payload, who) => service.saveCountLine(payload, who)));
   ipcMain.handle('count:finish', asCounter((id, who) => service.finishCount(id, who)));
   ipcMain.handle('email:prepare', wrapIpc((type, filters) => handleEmailPrepare(type, filters)));
-  ipcMain.handle('email:openDraft', wrapIpc(() => handleEmailOpenDraft()));
+  ipcMain.handle('email:openDraft', wrapIpc((options) => handleEmailOpenDraft(options)));
 
   ipcMain.handle('codes:list', wrapIpc((search) => service.listLocalCodes(search)));
   ipcMain.handle('codes:find', wrapIpc((codeValue) => service.findLocalCode(codeValue)));

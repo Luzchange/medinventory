@@ -14,6 +14,8 @@
  * initial_available = current_available + outstanding + quarantined + consumed + wasted_lost
  */
 
+import { localDate } from './time.js';
+
 // Teams that medication can be issued to. Shared by the desktop and mobile check-out screens.
 export const RECEIVING_TEAMS = ['AF Provider', 'Army Medic', 'AF Technician', 'CADJ Provider'];
 
@@ -224,7 +226,7 @@ export async function processReturn(db, {
 
     // Check expiration: if expired, cannot be marked usable
     if (med.expiry_date) {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = localDate();
       if (med.expiry_date < today) {
         if (disposition === 'usable') {
           finalDisposition = 'quarantined';
@@ -710,7 +712,7 @@ export async function getInventoryDashboard(db, { startDate, endDate, medication
 
   let totalOutstanding = 0;
   let overdueCheckoutsCount = 0;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDate();
   const outstandingByMed = {};
 
   const checkedCheckoutOverdue = new Set();
@@ -827,7 +829,7 @@ export async function listOutstandingCheckouts(db, search = '') {
     [q, q, q, q, q, q, q]
   );
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDate();
   const result = [];
 
   for (const r of rows) {

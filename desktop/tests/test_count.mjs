@@ -1,6 +1,7 @@
 // Inventory counts: names, differences, corrections, gaps and the report.
 import assert from 'node:assert/strict';
 import { createMedInventoryService } from '../backend/api.mjs';
+import { localDate, toLocalTime } from '../core/time.js';
 import { parseDelimited, readRecords } from '../backend/import.mjs';
 
 const svc = await createMedInventoryService(':memory:');
@@ -56,6 +57,15 @@ try {
   ]);
   assert.equal(rows[1].note, "'=2 missing");
   assert.ok(rows[0].counted_at && !rows[3].counted_at);
+
+  // Reports show East Africa Time with its name, while the records stay in UTC
+  assert.equal(toLocalTime('2026-12-31 21:30:05'), '2027-01-01 00:30:05 EAT');
+  assert.equal(toLocalTime(null), null);
+  assert.equal(localDate(Date.UTC(2026, 11, 31, 21, 30)), '2027-01-01');
+  for (const col of ['counted_at', 'started_at', 'finished_at']) assert.match(rows[0][col], /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d EAT$/);
+  assert.equal(rows[0].finished_at, toLocalTime(finished[0].finished_at));
+  assert.doesNotMatch(finished[0].finished_at, /EAT/);
+  assert.match((await report('balances'))[0].updated_at, / EAT$/);
 
   // Later edits do not rewrite a finished count, and the stock report names the last counter
   await svc.updateMedication(a, { quantity: 3, lot_number: 'ZZ', stock_unit: 'tablets' });

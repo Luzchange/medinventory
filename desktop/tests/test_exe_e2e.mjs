@@ -473,7 +473,11 @@ async function verifyCount({ cdp, scanUrl }, reportDir, screenshotDir) {
   const csv = fs.readFileSync(path.join(reportDir, filename), 'utf8');
   assert.match(csv, /Amoxicillin.*Matches.*DOE, JANE/);
   assert.match(csv, /Not counted/);
-  const link = new URL((await cdp.eval('return await window.medInventory.email.openDraft();')).url);
+  const draft = (options) => cdp.eval(`return await window.medInventory.email.openDraft(${JSON.stringify(options)}).then((r) => r.url, (e) => e.message);`);
+  assert.match(await draft({ to: 'not-an-address' }), /not a complete email address/);
+  assert.equal(new URL(await draft({})).searchParams.get('to'), null, 'the address is optional');
+  const link = new URL(await draft({ to: 'one@example.com; two@example.mil', remember: true }));
+  assert.equal(link.searchParams.get('to'), 'one@example.com,two@example.mil');
   assert.equal(link.origin + link.pathname, 'https://mail.google.com/mail/');
   assert.ok(link.searchParams.get('body').includes(filename));
   assert.ok(!/DOE|Amoxicillin/.test(decodeURIComponent(link.href)), 'no names or medications in the link');
@@ -488,6 +492,10 @@ async function verifyCount({ cdp, scanUrl }, reportDir, screenshotDir) {
   await cdp.click('#inv-email-btn');
   await cdp.waitFor('#email-file');
   assert.match(await cdp.text('#email-file'), /^inventory-balances-/);
+  assert.equal(await cdp.eval(`return document.getElementById('email-to').value;`), 'one@example.com,two@example.mil', 'the address is remembered');
+  await cdp.eval(`document.getElementById('email-remember').click(); document.getElementById('email-open').click();`);
+  await sleep(500);
+  assert.equal((await cdp.eval(`return await window.medInventory.email.prepare('balances');`)).savedTo, '', 'clearing Remember forgets it');
   await cdp.click('#email-done');
 
   await cdp.eval('await window.medInventory.member.signOut();');
@@ -497,6 +505,67 @@ async function verifyCount({ cdp, scanUrl }, reportDir, screenshotDir) {
   assert.equal(cdp.exceptions.length, 0, cdp.exceptions.join('; '));
   assert.equal(cdp.consoleErrors.length, 0, cdp.consoleErrors.join('; '));
   console.log('[PASS] Inventory count names the counter, keeps or corrects differences, and its report opens in a Gmail draft.');
+}
+
+// Feeds drawn pictures to the scanner in place of a webcam: a slightly blurred UPC, a black picture, and a blocked camera
+async function verifyCameraScan({ cdp }, screenshotDir) {
+  await cdp.click('#nav-scan');
+  await cdp.waitFor('#webcam-toggle-btn');
+  await cdp.eval(`
+    const L = ['0001101','0011001','0010011','0111101','0100011','0110001','0101111','0111011','0110111','0001011'];
+    const half = (d, flip) => [...d].map((c) => flip ? [...L[c]].map((b) => 1 - b).join('') : L[c]).join('');
+    const code = '300023227300';
+    const bits = '101' + half(code.slice(0, 6)) + '01010' + half(code.slice(6), true) + '101';
+    const canvas = document.createElement('canvas'); canvas.width = 1920; canvas.height = 1080;
+    const ctx = canvas.getContext('2d');
+    const label = document.createElement('canvas'); label.width = 600; label.height = 280; // drawn sharp, then blurred as one picture
+    const lc = label.getContext('2d'); lc.fillStyle = '#fff'; lc.fillRect(0, 0, 600, 280); lc.fillStyle = '#000';
+    [...bits].forEach((b, i) => { if (b === '1') lc.fillRect(62 + i * 5, 30, 5, 220); });
+    window.testCamera = { picture: 'upc', asked: null, real: navigator.mediaDevices.getUserMedia };
+    const list = [{ kind: 'videoinput', deviceId: 'ir', label: 'Integrated IR Camera' }, { kind: 'videoinput', deviceId: 'rgb', label: 'Integrated Camera' }];
+    navigator.mediaDevices.enumerateDevices = async () => list;
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      window.testCamera.asked = constraints.video;
+      if (window.testCamera.picture === 'blocked') throw new DOMException('x', 'NotAllowedError');
+      if (window.testCamera.picture === 'none') return document.createElement('canvas').captureStream(0);
+      const timer = setInterval(() => {
+        ctx.filter = 'none'; ctx.fillStyle = window.testCamera.picture === 'black' ? '#000' : '#777'; ctx.fillRect(0, 0, 1920, 1080);
+        if (window.testCamera.picture !== 'upc') return;
+        ctx.filter = 'blur(2px) brightness(0.8)'; ctx.save(); ctx.translate(960, 540); ctx.rotate(0.1);
+        ctx.drawImage(label, -300, -140); ctx.restore();
+      }, 50);
+      const stream = canvas.captureStream(20);
+      const stop = stream.getVideoTracks()[0].stop.bind(stream.getVideoTracks()[0]);
+      stream.getVideoTracks()[0].stop = () => { clearInterval(timer); stop(); };
+      return stream;
+    };
+  `);
+  await cdp.click('#webcam-toggle-btn');
+  const wait = async (js, what) => { for (let i = 0; i < 200; i += 1) { if (await cdp.eval(`return ${js};`)) return; await sleep(200); } throw new Error(`Camera: ${what}. Status: ${await cdp.text('#webcam-status').catch(() => '')}`); };
+  await wait(`document.getElementById('scan-barcode-input')?.value === '300023227300' || /Confirm FDA/.test(document.querySelector('#main-content, main')?.innerText)`, 'a blurred UPC was not read');
+  const asked = await cdp.eval('return window.testCamera.asked;');
+  assert.equal(asked.width.ideal, 1920, 'the camera is asked for full detail');
+  assert.equal(asked.deviceId.exact, 'rgb', 'the infrared camera is skipped');
+
+  await cdp.eval(`window.testCamera.picture = 'black';`);
+  await cdp.click('#nav-dash');
+  await cdp.click('#nav-scan');
+  if (await cdp.eval(`return Boolean(document.getElementById('scan-form-cancel'));`)) await cdp.click('#scan-form-cancel');
+  await cdp.waitFor('#webcam-toggle-btn');
+  await cdp.click('#webcam-toggle-btn');
+  await wait(`/privacy cover/.test(document.getElementById('webcam-status').textContent)`, 'a covered camera is not explained');
+  if (screenshotDir) await cdp.screenshot(path.join(screenshotDir, 'camera-covered.png'));
+  await cdp.click('#webcam-toggle-btn');
+  assert.equal(await cdp.text('#webcam-toggle-btn'), 'Start Camera');
+  await cdp.eval(`window.testCamera.picture = 'none';`);
+  await cdp.click('#webcam-toggle-btn');
+  await wait(`/sends no picture/.test(document.getElementById('webcam-status').textContent)`, 'a camera without a picture is not explained');
+  await cdp.click('#webcam-toggle-btn');
+  await cdp.eval(`window.testCamera.picture = 'blocked';`);
+  await cdp.click('#webcam-toggle-btn');
+  await wait(`/Windows is blocking/.test(document.getElementById('webcam-status').textContent)`, 'a blocked camera is not explained');
+  await cdp.click('#nav-dash');
+  console.log('[PASS] Laptop camera reads a blurred UPC, skips the infrared camera, and explains a covered, silent or blocked camera.');
 }
 
 async function main() {
@@ -583,7 +652,7 @@ async function main() {
     await cdp.click('#btn-about-developer');
     await cdp.waitFor('#modal-close-about', 8000);
     const modalText = await cdp.text('#modal-dialog');
-    assert.ok(modalText.includes('Developed by Guru'), 'About Developer modal must say Developed by Guru');
+    assert.ok(modalText.includes('Developed by Guru C³'), 'About Developer modal must say Developed by Guru C³');
     assert.ok(modalText.includes('DISCLAIMER — NO HIPAA / PHI OR PII'), 'About Developer modal must include the NO HIPAA / PHI OR PII disclaimer');
     if (screenshotDir) await cdp.screenshot(path.join(screenshotDir, 'exe-00-about-developer.png'));
     await cdp.click('#modal-close-about');
@@ -596,7 +665,7 @@ async function main() {
     assert.equal(await cdp.text('#metric-outstanding'), '0', 'Initial outstanding must be 0');
     const hasZxing = await cdp.eval('return Boolean(window.ZXingBrowser && window.ZXingBrowser.BrowserMultiFormatReader);');
     assert.equal(hasZxing, true, 'Offline ZXing webcam barcode scanner library must be bundled inside exe');
-    console.log('[PASS] EXE launched cleanly, About Developer ("Developed by Guru" + HIPAA/PII disclaimer) verified, offline ZXing ready.');
+    console.log('[PASS] EXE launched cleanly, About Developer ("Developed by Guru C³" + HIPAA/PII disclaimer) verified, offline ZXing ready.');
 
     // 2. Scan / Add Screen: add 3 medications manually
     await cdp.click('#nav-scan');
@@ -972,6 +1041,7 @@ async function main() {
     await verifyDispenseAndScan(session, screenshotDir);
     await verifyImport(session, importFile, screenshotDir);
     await verifyCount(session, reportDir, screenshotDir);
+    await verifyCameraScan(session, screenshotDir);
     await stopExe(session.child, session.cdp);
     session = null;
     console.log('=== ALL WINDOWS EXE E2E TESTS PASSED AT 100% EFFECTIVENESS ===');

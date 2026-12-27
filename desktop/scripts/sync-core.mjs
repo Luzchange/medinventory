@@ -12,7 +12,7 @@ fs.mkdirSync(coreDir, { recursive: true });
 fs.mkdirSync(vendorDir, { recursive: true });
 
 // Keep desktop core logic 100% synced with the shared Expo source files
-const coreFiles = ['ledger.js', 'ndc.js', 'idcard.js', 'theme.js', 'fdaDbInfo.js'];
+const coreFiles = ['ledger.js', 'ndc.js', 'idcard.js', 'theme.js', 'time.js', 'fdaDbInfo.js'];
 for (const file of coreFiles) {
   const from = path.join(srcRoot, file);
   const to = path.join(coreDir, file);
@@ -43,7 +43,12 @@ if (!destStat || destStat.size !== srcStat.size || destStat.mtimeMs < srcStat.mt
   console.log(`[sync-core] Copied offline FDA database (${(srcStat.size / 1048576).toFixed(1)} MB)`);
 }
 
-// Copy @zxing/browser UMD bundle for offline webcam barcode scanning if installed
+// Camera barcode reader (ZXing C++ compiled to WebAssembly)
+const readerDist = path.join(desktopRoot, 'node_modules', 'zxing-wasm', 'dist');
+fs.copyFileSync(path.join(readerDist, 'iife', 'reader', 'index.js'), path.join(vendorDir, 'zxing-reader.js'));
+fs.copyFileSync(path.join(readerDist, 'reader', 'zxing_reader.wasm'), path.join(vendorDir, 'zxing_reader.wasm'));
+
+// Copy the @zxing/browser UMD bundle, which draws the QR labels
 const zxingCandidates = [
   path.join(desktopRoot, 'node_modules', '@zxing', 'browser', 'umd', 'zxing-browser.min.js'),
   path.join(desktopRoot, 'node_modules', '@zxing', 'browser', 'umd', 'index.min.js'),

@@ -11,6 +11,7 @@ async function invoke(channel, ...args) {
 contextBridge.exposeInMainWorld('medInventory', {
   app: {
     info: () => invoke('app:info'),
+    barcodeReader: () => invoke('app:barcodeReader'),
     openDataFolder: () => invoke('app:openDataFolder'),
     showInFolder: (filePath) => invoke('app:showInFolder', filePath),
     backupDb: (options) => invoke('app:backupDb', options),
@@ -38,7 +39,7 @@ contextBridge.exposeInMainWorld('medInventory', {
   },
   email: {
     prepare: (type, filters = {}) => invoke('email:prepare', type, filters),
-    openDraft: () => invoke('email:openDraft'),
+    openDraft: (options = {}) => invoke('email:openDraft', options),
   },
   codes: {
     list: (search = '') => invoke('codes:list', search),

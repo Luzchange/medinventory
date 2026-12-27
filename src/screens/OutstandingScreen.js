@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, Alert, A
 import { getDb } from '../db';
 import { listOutstandingCheckouts, closeOutstandingLine } from '../ledger';
 import { exportOutstandingCheckoutsCsv } from '../csv';
+import { toLocalTime } from '../time';
 import { c } from '../theme';
 
 export default function OutstandingScreen({ onSelectForReturn, refreshKey }) {
@@ -88,7 +89,7 @@ export default function OutstandingScreen({ onSelectForReturn, refreshKey }) {
                 <Text style={s.sub}>Issued To: <Text style={{ fontWeight: '600', color: c.text }}>{item.person_or_team}</Text></Text>
                 <Text style={s.sub}>Dest / Purpose: {item.destination || 'Unspecified'}</Text>
                 <Text style={s.sub}>Lot: {item.lot_number || 'N/A'} · Source Loc: {item.source_location || 'N/A'}</Text>
-                <Text style={s.sub}>Issued At: {item.created_at}</Text>
+                <Text style={s.sub}>Issued At: {toLocalTime(item.created_at)}</Text>
                 {item.expected_return_date ? (
                   <Text style={[s.sub, item.is_overdue && { color: c.danger, fontWeight: '700' }]}>
                     Expected Return: {item.expected_return_date}
