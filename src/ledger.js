@@ -14,6 +14,16 @@
  * initial_available = current_available + outstanding + quarantined + consumed + wasted_lost
  */
 
+// Teams that medication can be issued to. Shared by the desktop and mobile check-out screens.
+export const RECEIVING_TEAMS = ['AF Provider', 'Army Medic', 'AF Technician', 'CADJ Provider'];
+
+// Audit-log reasons written automatically when an operator closes an item in one tap.
+export const DISPENSED_AT_CHECKOUT_REASON = 'Consumed / dispensed at check-out (will not return)';
+export const QUICK_CLOSE_REASONS = {
+  consumption: 'Consumed / dispensed (will not return)',
+  waste: 'Waste / loss (will not return)',
+};
+
 export function generateId(prefix = 'ev') {
   const ts = Date.now().toString(36);
   const rnd = Math.random().toString(36).substring(2, 8);
@@ -27,6 +37,7 @@ export async function processCheckout(db, {
   expected_return_date = '',
   notes = '',
   operator = 'Operator',
+  will_return = true, // false = consumed / dispensed now: closes immediately, never listed as outstanding
   operation_id = generateId('op_co'),
 }) {
   if (!items || !items.length) throw new Error('At least one medication item is required.');
@@ -42,13 +53,14 @@ export async function processCheckout(db, {
   }
 
   const checkout_id = generateId('chk');
+  const event_ids = []; // newest first, i.e. the order in which they must be reversed
 
   await db.withExclusiveTransactionAsync(async (tx) => {
     // 1. Insert Checkout Header
     await tx.runAsync(
       `INSERT INTO checkouts (checkout_id, person_or_team, destination, expected_return_date, issued_by, status, notes)
        VALUES (?, ?, ?, ?, ?, 'open', ?)`,
-      [checkout_id, person_or_team.trim(), destination.trim(), expected_return_date.trim(), operator, notes.trim()]
+      [checkout_id, person_or_team.trim(), destination.trim(), will_return ? expected_return_date.trim() : '', operator, notes.trim()]
     );
 
     // 2. Process each line item
@@ -116,10 +128,41 @@ export async function processCheckout(db, {
           operator
         ]
       );
+      event_ids.unshift(event_id);
+
+      // Dispensed medication never comes back: account for it in the same transaction
+      if (!will_return) {
+        const use_id = generateId('evt_use');
+        await tx.runAsync(
+          `INSERT INTO inventory_events (
+             event_id, operation_id, event_type, checkout_id, checkout_line_id,
+             medication_id, lot_number, stock_unit, quantity, source_location,
+             destination_location, person_or_team, disposition, reason, notes, recorded_by
+           ) VALUES (?, ?, 'consumption', ?, ?, ?, ?, ?, ?, ?, 'N/A', ?, 'consumed', ?, ?, ?)`,
+          [
+            use_id,
+            `${operation_id}_${line_id}_use`,
+            checkout_id,
+            line_id,
+            med.id,
+            lot_number,
+            stock_unit,
+            qty,
+            destination.trim(),
+            person_or_team.trim(),
+            DISPENSED_AT_CHECKOUT_REASON,
+            notes.trim(),
+            operator
+          ]
+        );
+        event_ids.unshift(use_id);
+      }
     }
+
+    if (!will_return) await updateCheckoutStatus(tx, checkout_id);
   });
 
-  return { ok: true, checkout_id };
+  return { ok: true, checkout_id, status: will_return ? 'open' : 'closed', event_ids };
 }
 
 export async function processReturn(db, {
@@ -340,8 +383,40 @@ export async function processReconciliation(db, {
     );
 
     await updateCheckoutStatus(tx, checkout_id);
-    return { ok: true };
+    return { ok: true, event_id };
   });
+}
+
+/**
+ * One-tap close: accounts for what is still outstanding on a line (or `quantity` of it) as consumed or waste/loss.
+ * Tapping twice is harmless; the second call reports already_closed and writes nothing.
+ */
+export async function closeOutstandingLine(db, {
+  checkout_id,
+  checkout_line_id,
+  type = 'consumption', // 'consumption' | 'waste'
+  quantity = null, // null = everything outstanding
+  reason = '',
+  operator = 'Operator',
+  operation_id = generateId('op_close'),
+}) {
+  if (!QUICK_CLOSE_REASONS[type]) throw new Error(`Invalid quick-close type: ${type}`);
+  const { checked_out, outstanding } = await getLineItemTallies(db, checkout_line_id);
+  if (outstanding === 0) {
+    if (checked_out === 0) throw new Error(`Check-out line item ${checkout_line_id} not found or already reversed.`);
+    return { ok: true, already_closed: true, quantity: 0 };
+  }
+  const qty = quantity == null ? outstanding : quantity;
+  const res = await processReconciliation(db, {
+    checkout_id,
+    checkout_line_id,
+    quantity: qty,
+    type,
+    reason: reason.trim() || QUICK_CLOSE_REASONS[type],
+    operator,
+    operation_id,
+  });
+  return { ...res, quantity: Number(qty) };
 }
 
 /**
@@ -737,6 +812,7 @@ export async function listOutstandingCheckouts(db, search = '') {
        m.brand_name,
        m.generic_name,
        m.strength,
+       m.expiry_date,
        m.ndc,
        m.barcode
      FROM checkouts c
@@ -782,7 +858,7 @@ export async function listInventoryEvents(db, { limit = 100, medicationId, check
   }
 
   return await db.getAllAsync(
-    `SELECT e.*, m.brand_name, m.generic_name, m.strength, m.ndc,
+    `SELECT e.*, m.brand_name, m.generic_name, m.strength, m.expiry_date, m.ndc,
             EXISTS(
               SELECT 1 FROM inventory_events rev
               WHERE rev.parent_event_id = e.event_id AND rev.event_type = 'correction_reversal'

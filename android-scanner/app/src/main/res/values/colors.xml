@@ -1,0 +1,9 @@
+<resources>
+    <color name="primary">#0B6E8A</color>
+    <color name="ok">#1E6B43</color>
+    <color name="warn">#B45309</color>
+    <color name="error">#A92A1E</color>
+    <color name="idle">#334155</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="text">#1A202C</color>
+</resources>

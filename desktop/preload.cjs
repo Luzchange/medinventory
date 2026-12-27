@@ -37,14 +37,29 @@ contextBridge.exposeInMainWorld('medInventory', {
     checkout: (payload) => invoke('ledger:checkout', payload),
     return: (payload) => invoke('ledger:return', payload),
     reconcile: (payload) => invoke('ledger:reconcile', payload),
+    closeLine: (payload) => invoke('ledger:closeLine', payload),
     unlinkedReturn: (payload) => invoke('ledger:unlinkedReturn', payload),
     reversal: (payload) => invoke('ledger:reversal', payload),
     outstanding: (search = '') => invoke('ledger:outstanding', search),
     events: (options = {}) => invoke('ledger:events', options),
     quarantine: (search = '') => invoke('ledger:quarantine', search),
   },
+  scanner: {
+    status: () => invoke('scan:status'),
+    configure: (options) => invoke('scan:configure', options),
+  },
   csv: {
     export: (type, options = {}) => invoke('csv:export', type, options),
+  },
+  onScanReceived: (cb) => {
+    const listener = (_e, scan) => cb(scan);
+    ipcRenderer.on('scan:received', listener);
+    return () => ipcRenderer.removeListener('scan:received', listener);
+  },
+  onMenuScanner: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on('menu:scanner', listener);
+    return () => ipcRenderer.removeListener('menu:scanner', listener);
   },
   onMenuNavigate: (cb) => {
     const listener = (_e, tab) => cb(tab);

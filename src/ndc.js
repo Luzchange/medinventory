@@ -1,13 +1,87 @@
 // NDC parsing + openFDA lookup.
 const API = 'https://api.fda.gov/drug/ndc.json';
 
+// GS1 application identifiers that matter on drug packages, with their fixed data length
+// (null = variable length, ended by an FNC1 / GS character).
+const GS1_FIXED = { '00': 18, '01': 14, '02': 14, 11: 6, 12: 6, 13: 6, 15: 6, 16: 6, 17: 6, 20: 2 };
+const GS1_VARIABLE = { 10: 20, 21: 20, 22: 20, 30: 8, 37: 8, 240: 30, 241: 30, 250: 30, 400: 30, 710: 20, 711: 20, 712: 20, 713: 20, 714: 20 };
+
+// GS1 mod-10 check digit (UPC-A, EAN-13, GTIN-14).
+export function hasValidCheckDigit(d) {
+  if (!/^\d{8,14}$/.test(d)) return false;
+  let sum = 0;
+  for (let i = d.length - 2, w = 3; i >= 0; i--, w = 4 - w) sum += Number(d[i]) * w;
+  return (10 - (sum % 10)) % 10 === Number(d[d.length - 1]);
+}
+
+function gs1Date(v) { // YYMMDD -> YYYY-MM-DD; day 00 means the last day of the month
+  const y = 2000 + Number(v.slice(0, 2)), m = Number(v.slice(2, 4)), day = Number(v.slice(4, 6));
+  if (!/^\d{6}$/.test(v) || m < 1 || m > 12 || day > 31) return '';
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  if (day > last) return '';
+  return `${y}-${String(m).padStart(2, '0')}-${String(day || last).padStart(2, '0')}`;
+}
+
+// Parse a GS1 DataMatrix / GS1-128 / DataBar string: "(01)...(17)..." or raw with FNC1 separators.
+// Returns { gtin, lot_number, expiry_date, serial } or null when the text is not GS1 data.
+export function parseGs1(raw) {
+  const text = String(raw || '').trim().replace(/^\](?:C1|d2|Q3|e0)/, '');
+  const ais = {};
+  if (/^\(\d{2,4}\)/.test(text)) {
+    for (const m of text.matchAll(/\((\d{2,4})\)([^(]*)/g)) ais[m[1]] = m[2].replace(/\x1D/g, '').trim();
+  } else {
+    let s = text.replace(/^\x1D+/, '');
+    if (!/^01\d{14}/.test(s)) return null;
+    while (s) {
+      const ai = [2, 3].map((n) => s.slice(0, n)).find((k) => GS1_FIXED[k] || GS1_VARIABLE[k]);
+      if (!ai) break; // unknown field: keep what was already read
+      s = s.slice(ai.length);
+      const len = GS1_FIXED[ai];
+      if (len) {
+        ais[ai] = s.slice(0, len);
+        s = s.slice(len);
+      } else {
+        const gs = s.indexOf('\x1D');
+        ais[ai] = (gs === -1 ? s : s.slice(0, gs)).slice(0, GS1_VARIABLE[ai]);
+        s = gs === -1 ? '' : s.slice(gs);
+      }
+      s = s.replace(/^\x1D+/, '');
+    }
+  }
+  if (!/^\d{14}$/.test(ais['01'] || '') || !hasValidCheckDigit(ais['01'])) return null;
+  return {
+    gtin: ais['01'],
+    lot_number: ais['10'] || '',
+    expiry_date: ais['17'] ? gs1Date(ais['17']) : '',
+    serial: ais['21'] || '',
+  };
+}
+
 // Reduce a scanned barcode or typed NDC to digits only (8-11 digits), or null.
 export function extractNdcDigits(raw) {
-  const d = String(raw || '').replace(/\D/g, '');
+  const gs1 = parseGs1(raw);
+  const d = gs1 ? gs1.gtin : String(raw || '').replace(/\D/g, '');
+  // GTIN-14: packaging level + "03" + 10-digit NDC + check digit
+  if (d.length === 14) return d.slice(1, 3) === '03' && hasValidCheckDigit(d) ? d.slice(3, 13) : null;
   if (d.length === 12 && d[0] === '3') return d.slice(1, 11); // UPC-A: 3 + 10-digit NDC + check digit
   if (d.length === 13) return d.slice(2, 12); // EAN-13 with leading 0/3 prefix: best effort
   if (d.length >= 8 && d.length <= 11) return d;
   return null;
+}
+
+// Every labeler+product key (9 digits, 5-4 padded) a stored or scanned code could stand for.
+// Stock records may hold the product NDC, the package NDC or a barcode, so matching compares these keys.
+export function productKeys(raw) {
+  const digits = extractNdcDigits(raw);
+  const text = String(raw || '').trim();
+  if (/^\d{13}$/.test(text) && !text.startsWith('03')) return []; // EAN-13 that is not a US drug code
+  const hyphen = text.match(/^(\d{4,5})-(\d{3,4})(?:-\d{1,2})?$/);
+  if (!hyphen && digits && digits.length === 11) return [digits.slice(0, 9)];
+  const split = hyphen ? [`${hyphen[1]}-${hyphen[2]}`] : productNdcCandidates(digits, text);
+  return [...new Set(split.map((c) => {
+    const [l, p] = c.split('-');
+    return l.padStart(5, '0') + p.padStart(4, '0');
+  }).filter((k) => k.length === 9))];
 }
 
 // Candidate openFDA product_ndc strings (labeler-product) for the digits or hyphenated input.

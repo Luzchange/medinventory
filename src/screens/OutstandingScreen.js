@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
 import { getDb } from '../db';
-import { listOutstandingCheckouts } from '../ledger';
+import { listOutstandingCheckouts, closeOutstandingLine } from '../ledger';
 import { exportOutstandingCheckoutsCsv } from '../csv';
 import { c } from '../theme';
 
@@ -24,6 +24,19 @@ export default function OutstandingScreen({ onSelectForReturn, refreshKey }) {
   useEffect(() => {
     loadData();
   }, [search, refreshKey]);
+
+  const closeLine = async (item, type) => {
+    try {
+      await closeOutstandingLine(await getDb(), {
+        checkout_id: item.checkout_id,
+        checkout_line_id: item.line_id,
+        type,
+      });
+    } catch (e) {
+      Alert.alert('Could Not Close Item', e.message);
+    }
+    await loadData();
+  };
 
   const handleExport = async () => {
     try {
@@ -90,6 +103,15 @@ export default function OutstandingScreen({ onSelectForReturn, refreshKey }) {
                   <Text style={s.tallyItem}>Used: <Text style={{ fontWeight: '700', color: '#3182CE' }}>{item.consumed}</Text></Text>
                   <Text style={s.tallyItem}>Waste: <Text style={{ fontWeight: '700', color: c.danger }}>{item.wasted_lost}</Text></Text>
                 </View>
+
+                <View style={s.closeRow}>
+                  <TouchableOpacity style={s.closeBtn} onPress={() => closeLine(item, 'consumption')}>
+                    <Text style={s.closeBtnT}>Mark All Consumed / Gone</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={[s.closeBtn, s.wasteBtn]} onPress={() => closeLine(item, 'waste')}>
+                    <Text style={[s.closeBtnT, { color: c.danger }]}>Waste / Loss</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
 
               <View style={s.actionCol}>
@@ -137,6 +159,10 @@ const s = StyleSheet.create({
   sub: { color: c.mute, fontSize: 11, marginTop: 2 },
   tallyRow: { flexDirection: 'row', gap: 6, marginTop: 8, flexWrap: 'wrap' },
   tallyItem: { fontSize: 11, color: c.mute, backgroundColor: '#EDF2F7', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 },
+  closeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
+  closeBtn: { backgroundColor: c.primary, paddingHorizontal: 12, paddingVertical: 11, borderRadius: 8 },
+  wasteBtn: { backgroundColor: '#fff', borderWidth: 1, borderColor: c.danger },
+  closeBtnT: { color: '#fff', fontWeight: '700', fontSize: 12 },
   actionCol: { alignItems: 'flex-end', justifyContent: 'space-between', marginLeft: 10 },
   qtyBadge: { alignItems: 'center' },
   qtyNum: { fontSize: 22, fontWeight: '800', color: c.warn },

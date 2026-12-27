@@ -32,8 +32,10 @@ exports.default = async function afterPack(context) {
   const viList = ResEdit.Resource.VersionInfo.fromEntries(res.entries);
   if (viList.length > 0) {
     const vi = viList[0];
-    vi.setFileVersion(1, 0, 0, 0, 1033);
-    vi.setProductVersion(1, 0, 0, 0, 1033);
+    const version = context.packager.appInfo.version;
+    const [major, minor, patch] = version.split('.').map(Number);
+    vi.setFileVersion(major, minor, patch, 0, 1033);
+    vi.setProductVersion(major, minor, patch, 0, 1033);
     vi.setStringValues(
       { lang: 1033, codepage: 1200 },
       {
@@ -43,8 +45,8 @@ exports.default = async function afterPack(context) {
         LegalCopyright: 'Copyright © 2026 Guru — MedInventory',
         OriginalFilename: 'MedInventory.exe',
         InternalName: 'MedInventory',
-        FileVersion: '1.0.0.0',
-        ProductVersion: '1.0.0.0',
+        FileVersion: `${version}.0`,
+        ProductVersion: `${version}.0`,
       }
     );
     vi.outputToResourceEntries(res.entries);

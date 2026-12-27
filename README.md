@@ -33,11 +33,93 @@ A standalone Windows desktop app lives in `desktop/` and shares the authoritativ
     npm run build:win
 
 Outputs:
-- `desktop/dist/MedInventory-1.1.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
-- `desktop/dist/MedInventory-1.1.0-Windows-Portable.exe` (single-file zero-install portable executable)
+- `desktop/dist/MedInventory-1.2.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
+- `desktop/dist/MedInventory-1.2.0-Windows-Portable.exe` (single-file zero-install portable executable)
 - `desktop/dist/win-unpacked/MedInventory.exe` (unpacked fast-launch executable)
 
 Data is stored strictly locally on the device in `%LOCALAPPDATA%\MedInventory\medinventory.db` by default (never roaming profiles), and can be changed anytime inside the app via the header storage chip, **About → Change Storage Folder…**, or **File → Change Local Storage Folder…** (or `--db-path=<path>`). Run verification tests with `npm test` and `node tests/test_exe_e2e.mjs dist/win-unpacked/MedInventory.exe`.
+
+## Checking Out Medication (v1.2.0)
+
+1. Select the medication, or scan it, and enter the quantity.
+2. Choose whether it will come back:
+   - **Consumed / Dispensed** (the default): stock is deducted and logged as `Consumed`, and the check-out is `CLOSED` at once. It never appears under Outstanding.
+   - **Will Return**: the check-out stays `OPEN` under Outstanding until it is reconciled.
+3. Choose the receiving team (`AF Provider`, `Army Medic`, `AF Technician`, `CADJ Provider`) and tap Check Out.
+
+There is no confirmation step. **Undo** on the message reverses the check-out through the ledger. The app remembers the last choice in step 2. The operator name in the audit log is filled in automatically.
+
+To clear items already outstanding, tap **Mark All Consumed / Gone** or **Waste / Loss** on the card, or open **Reconcile** to close only part of the quantity. The team list is `RECEIVING_TEAMS` in `src/ledger.js`.
+
+The database format has not changed, so an existing `medinventory.db` opens as is.
+
+**Export CSV:** the Stock, Outstanding and Ledger files start with `Name`, `Dose`, `Quantity`, `Expiration`, followed by the other tracking columns. In the Outstanding file, `Quantity` is what is still out.
+
+## Phone Barcode Scanner (Android)
+
+`android-scanner/` is a small Android app (Android 7 or newer) that scans medication barcodes and sends the NDC to MedInventory on the Windows tablet or laptop. It reads UPC-A, EAN-13, Code 128, Code 39, DataMatrix, QR and GS1 DataBar. It works without internet.
+
+### 1. Install MedInventory on the Windows laptop
+
+Skip this if MedInventory 1.2.0 is already on the computer you will scan to. The steps are the same on a Windows tablet.
+
+1. Copy `MedInventory-1.2.0-Windows-Setup.exe` to the laptop (Windows 10 or 11) and open it.
+2. The installer is not code-signed, so Windows may show "Windows protected your PC". Choose **More info → Run anyway**. On a managed work laptop, IT may need to approve it.
+3. Follow the installer, then open **MedInventory** from the desktop or Start menu.
+
+Each computer keeps its own inventory; the laptop and tablet do not sync. To start the laptop with the tablet's records:
+
+1. On the tablet, use **Backup DB** and copy the backup file to the laptop.
+2. Close MedInventory on the laptop.
+3. In `%LOCALAPPDATA%\MedInventory`, rename any existing `medinventory.db` to keep it, then put the backup there as `medinventory.db`.
+4. Open MedInventory and check the stock list.
+
+The phone sends scans to one computer at a time. To switch, repeat step 3 below on the other computer. Where the steps below say tablet, use the laptop if that is where MedInventory runs.
+
+### 2. Install the APK on the phone
+
+1. Copy `MedInventory-Scanner-1.0.0.apk` to the phone (USB, email or shared drive).
+2. Open it. If Android asks, allow installs from that app under **Install unknown apps**.
+3. Open **MedInventory Scanner** and allow the camera.
+
+### 3. Connect it to the tablet or laptop
+
+1. Put the phone and the tablet on the same Wi-Fi. Without Wi-Fi, turn on **Mobile hotspot** on the tablet and join it from the phone.
+2. In MedInventory on the tablet, tap **Scanner** in the top bar. It shows the address, for example `http://192.168.1.50:8765`, and a QR code.
+3. On the phone, tap **Settings → Scan Tablet QR Code**, or type the IP address and port. **Save and Test Connection** should show "Connected to MedInventory".
+
+The first time, Windows may ask about network access: allow it for **Private networks**. If the prompt does not appear or the phone cannot connect, run this once in PowerShell as administrator:
+
+```powershell
+netsh advfirewall firewall add rule name="MedInventory Scanner" dir=in action=allow protocol=TCP localport=8765 remoteip=localsubnet profile=any
+```
+
+### 4. Verify a scan
+
+1. Open **Check Out** on the tablet and scan a medication that is in stock.
+2. The phone vibrates and turns green with the medication name. The tablet selects that medication, shows its NDC in the search box and puts the cursor in Quantity.
+3. On **Stock**, **Outstanding** and **Return**, a scan fills the search box instead.
+
+| Phone shows | Meaning |
+|---|---|
+| Green | Found in inventory |
+| Amber | NDC not in inventory, or the barcode holds no NDC |
+| Red, "Not sent" | The tablet did not answer. Check the network, the firewall rule and that MedInventory is open |
+
+If several lots are in stock, the tablet asks you to select the lot. Scans are ignored while a dialog is open on the tablet. Guest and corporate Wi-Fi often block devices from reaching each other; use the hotspot there. If the tablet's IP address changes, scan the QR code again.
+
+The endpoint (`POST /api/scan` with `{"code": "..."}`) accepts local network addresses only and has no password. It can look up medication and fill the screen, but cannot change stock. The **Scanner** window turns it off or changes the port.
+
+### Build the APK
+
+Needs JDK 17 and the Android SDK (platform 35).
+
+```bash
+cd android-scanner
+./gradlew testReleaseUnitTest assembleRelease
+```
+
+The APK is written to `app/build/outputs/apk/release/`. To sign it with your own key, create `android-scanner/keystore.properties` with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`; otherwise the debug key is used. Android only installs an update over an APK signed with the same key, so uninstall the old one first if the key changed.
 
 ## Open in Google Antigravity
 Open this folder as a workspace, then ask the agent: "Run npm install and npx expo start, and verify the Scan and Inventory flows."

@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
 import { getDb, listMedications } from '../db';
-import { processCheckout, generateId } from '../ledger';
+import { processCheckout, generateId, RECEIVING_TEAMS } from '../ledger';
 import { c } from '../theme';
 
 export default function CheckoutScreen({ onCompleted, onCancel }) {
@@ -17,7 +17,8 @@ export default function CheckoutScreen({ onCompleted, onCancel }) {
   const [destination, setDestination] = useState('');
   const [expectedReturnDate, setExpectedReturnDate] = useState('');
   const [notes, setNotes] = useState('');
-  const [operator, setOperator] = useState('Staff Nurse / Tech');
+  const [willReturn, setWillReturn] = useState(false);
+  const operationId = useRef(generateId('op_co')); // one id per check-out, so a double tap cannot deduct twice
 
   useEffect(() => {
     (async () => {
@@ -47,48 +48,34 @@ export default function CheckoutScreen({ onCompleted, onCancel }) {
       return;
     }
     if (!personOrTeam.trim()) {
-      Alert.alert('Required', 'Please specify the person or clinical team receiving this medication.');
+      Alert.alert('Required', 'Please select the receiving team.');
       return;
     }
 
-    Alert.alert(
-      'Confirm Check-Out',
-      `Check out ${qty} ${selectedMed.stock_unit} of ${selectedMed.brand_name || selectedMed.generic_name} to ${personOrTeam}?\n\nAvailable stock will decrease from ${selectedMed.quantity} to ${selectedMed.quantity - qty} ${selectedMed.stock_unit}.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Confirm Check-Out',
-          onPress: async () => {
-            if (submitting) return;
-            setSubmitting(true);
-            try {
-              const db = await getDb();
-              const result = await processCheckout(db, {
-                items: [{
-                  medication_id: selectedMed.id,
-                  quantity: qty,
-                  lot_number: selectedMed.lot_number,
-                  source_location: selectedMed.location,
-                }],
-                person_or_team: personOrTeam,
-                destination,
-                expected_return_date: expectedReturnDate,
-                notes,
-                operator,
-                operation_id: generateId('op_co'),
-              });
-
-              Alert.alert('Check-Out Success', `Check-Out ID: ${result.checkout_id}\nInventory updated atomically.`);
-              onCompleted && onCompleted();
-            } catch (e) {
-              Alert.alert('Check-Out Failed', e.message);
-            } finally {
-              setSubmitting(false);
-            }
-          }
-        }
-      ]
-    );
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      const db = await getDb();
+      await processCheckout(db, {
+        items: [{
+          medication_id: selectedMed.id,
+          quantity: qty,
+          lot_number: selectedMed.lot_number,
+          source_location: selectedMed.location,
+        }],
+        person_or_team: personOrTeam,
+        destination,
+        expected_return_date: expectedReturnDate,
+        notes,
+        will_return: willReturn,
+        operation_id: operationId.current,
+      });
+      onCompleted && onCompleted();
+    } catch (e) {
+      Alert.alert('Check-Out Failed', e.message);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -162,13 +149,28 @@ export default function CheckoutScreen({ onCompleted, onCancel }) {
 
       {/* Accountability Details */}
       <Text style={s.sectionHeader}>3. Accountability & Destination</Text>
-      <Text style={s.label}>Receiving Person or Team *</Text>
-      <TextInput
-        style={s.input}
-        placeholder="e.g. ICU Night Team, Dr. Smith, Rapid Response"
-        value={personOrTeam}
-        onChangeText={setPersonOrTeam}
-      />
+      <Text style={s.label}>Receiving Team *</Text>
+      <View style={s.pillRow}>
+        {RECEIVING_TEAMS.map((team) => (
+          <TouchableOpacity
+            key={team}
+            style={[s.pill, personOrTeam === team && s.pillActive]}
+            onPress={() => setPersonOrTeam(team)}
+          >
+            <Text style={[s.pillT, personOrTeam === team && s.pillTActive]}>{team}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      <Text style={s.label}>Will it come back?</Text>
+      <View style={s.pillRow}>
+        <TouchableOpacity style={[s.pill, !willReturn && s.pillActive]} onPress={() => setWillReturn(false)}>
+          <Text style={[s.pillT, !willReturn && s.pillTActive]}>Consumed / Dispensed (Will Not Return)</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[s.pill, willReturn && s.pillActive]} onPress={() => setWillReturn(true)}>
+          <Text style={[s.pillT, willReturn && s.pillTActive]}>May Be Returned</Text>
+        </TouchableOpacity>
+      </View>
 
       <Text style={s.label}>Destination or Purpose</Text>
       <TextInput
@@ -178,20 +180,17 @@ export default function CheckoutScreen({ onCompleted, onCancel }) {
         onChangeText={setDestination}
       />
 
-      <Text style={s.label}>Expected Return Date (Optional, YYYY-MM-DD)</Text>
-      <TextInput
-        style={s.input}
-        placeholder={new Date(Date.now() + 86400000).toISOString().slice(0, 10)}
-        value={expectedReturnDate}
-        onChangeText={setExpectedReturnDate}
-      />
-
-      <Text style={s.label}>Issuing Operator / Authenticated User</Text>
-      <TextInput
-        style={s.input}
-        value={operator}
-        onChangeText={setOperator}
-      />
+      {willReturn && (
+        <>
+          <Text style={s.label}>Expected Return Date (Optional, YYYY-MM-DD)</Text>
+          <TextInput
+            style={s.input}
+            placeholder={new Date(Date.now() + 86400000).toISOString().slice(0, 10)}
+            value={expectedReturnDate}
+            onChangeText={setExpectedReturnDate}
+          />
+        </>
+      )}
 
       <Text style={s.label}>Notes</Text>
       <TextInput
@@ -207,7 +206,7 @@ export default function CheckoutScreen({ onCompleted, onCancel }) {
         onPress={handleConfirmCheckout}
         disabled={submitting}
       >
-        <Text style={s.submitBtnT}>{submitting ? 'Processing Atomically...' : 'Confirm Check-Out'}</Text>
+        <Text style={s.submitBtnT}>{submitting ? 'Saving...' : 'Check Out'}</Text>
       </TouchableOpacity>
     </ScrollView>
   );
@@ -260,6 +259,11 @@ const s = StyleSheet.create({
   qtyRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   unitBadge: { backgroundColor: '#EDF2F7', paddingHorizontal: 12, paddingVertical: 12, borderRadius: 8 },
   unitBadgeT: { fontSize: 14, fontWeight: '700', color: c.text },
+  pillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 6 },
+  pill: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 8, backgroundColor: '#EDF2F7' },
+  pillActive: { backgroundColor: c.primary },
+  pillT: { fontSize: 13, fontWeight: '600', color: c.text },
+  pillTActive: { color: '#fff' },
   submitBtn: {
     backgroundColor: c.primary,
     padding: 14,
