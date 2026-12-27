@@ -57,15 +57,32 @@ The database format has not changed, so an existing `medinventory.db` opens as i
 
 ## Phone Barcode Scanner (Android)
 
-`android-scanner/` is a small Android app (Android 7 or newer) that scans medication barcodes and sends the NDC to MedInventory on the Windows tablet. It reads UPC-A, EAN-13, Code 128, Code 39, DataMatrix, QR and GS1 DataBar. It works without internet.
+`android-scanner/` is a small Android app (Android 7 or newer) that scans medication barcodes and sends the NDC to MedInventory on the Windows tablet or laptop. It reads UPC-A, EAN-13, Code 128, Code 39, DataMatrix, QR and GS1 DataBar. It works without internet.
 
-### 1. Install the APK on the phone
+### 1. Install MedInventory on the Windows laptop
+
+Skip this if MedInventory 1.2.0 is already on the computer you will scan to. The steps are the same on a Windows tablet.
+
+1. Copy `MedInventory-1.2.0-Windows-Setup.exe` to the laptop (Windows 10 or 11) and open it.
+2. The installer is not code-signed, so Windows may show "Windows protected your PC". Choose **More info → Run anyway**. On a managed work laptop, IT may need to approve it.
+3. Follow the installer, then open **MedInventory** from the desktop or Start menu.
+
+Each computer keeps its own inventory; the laptop and tablet do not sync. To start the laptop with the tablet's records:
+
+1. On the tablet, use **Backup DB** and copy the backup file to the laptop.
+2. Close MedInventory on the laptop.
+3. In `%LOCALAPPDATA%\MedInventory`, rename any existing `medinventory.db` to keep it, then put the backup there as `medinventory.db`.
+4. Open MedInventory and check the stock list.
+
+The phone sends scans to one computer at a time. To switch, repeat step 3 below on the other computer. Where the steps below say tablet, use the laptop if that is where MedInventory runs.
+
+### 2. Install the APK on the phone
 
 1. Copy `MedInventory-Scanner-1.0.0.apk` to the phone (USB, email or shared drive).
 2. Open it. If Android asks, allow installs from that app under **Install unknown apps**.
 3. Open **MedInventory Scanner** and allow the camera.
 
-### 2. Connect it to the tablet
+### 3. Connect it to the tablet or laptop
 
 1. Put the phone and the tablet on the same Wi-Fi. Without Wi-Fi, turn on **Mobile hotspot** on the tablet and join it from the phone.
 2. In MedInventory on the tablet, tap **Scanner** in the top bar. It shows the address, for example `http://192.168.1.50:8765`, and a QR code.
@@ -77,7 +94,7 @@ The first time, Windows may ask about network access: allow it for **Private net
 netsh advfirewall firewall add rule name="MedInventory Scanner" dir=in action=allow protocol=TCP localport=8765 remoteip=localsubnet profile=any
 ```
 
-### 3. Verify a scan
+### 4. Verify a scan
 
 1. Open **Check Out** on the tablet and scan a medication that is in stock.
 2. The phone vibrates and turns green with the medication name. The tablet selects that medication, shows its NDC in the search box and puts the cursor in Quantity.
