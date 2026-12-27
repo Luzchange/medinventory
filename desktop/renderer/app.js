@@ -35,6 +35,7 @@
     webcamActive: false,
     webcamControls: null,
     webcamDeviceId: '',
+    feedbackDraft: { kind: 'idea', area: 'General', details: '' }, // kept while other tabs are open
     // Phone scanner
     lastPhoneScan: null,
     applyScanToScreen: null, // set by screens that can take a scan without a full re-render
@@ -964,7 +965,7 @@
       return;
     }
     openModal({
-      title: 'Email This Report',
+      title: type === 'feedback' ? 'Email Feedback to the Developer' : 'Email This Report',
       bodyHtml: `
         <p style="margin-top:0">Saved as <strong id="email-file">${esc(report.filename)}</strong> in Documents, MedInventory Reports.</p>
         <ol class="email-steps">
@@ -978,7 +979,7 @@
           <li><button class="btn btn-outline btn-sm" id="email-show">Show File</button><div class="item-sub">Drag the highlighted file onto the draft, or use the paperclip in Gmail.</div></li>
           <li>Check the address and that the file is attached, then press Send in Gmail.</li>
         </ol>
-        <div class="import-warning" style="margin-bottom:0">The report can include staff names. Send it only to people allowed to have it.</div>
+        <div class="import-warning" style="margin-bottom:0">${type === 'feedback' ? 'The list' : 'The report'} can include staff names. Send it only to people allowed to have it.</div>
       `,
       buttons: [{ label: 'Done', cls: 'btn-ghost', id: 'email-done' }],
       onMount: (bodyEl) => {
@@ -1137,6 +1138,7 @@
       case 'inv': return renderInventory(main);
       case 'history': return renderHistory(main);
       case 'scan': return renderScan(main);
+      case 'feedback': return renderFeedback(main);
       default: return renderDashboard(main);
     }
   }
@@ -2703,6 +2705,95 @@
   // =========================================================================
   // 6. AUDIT LEDGER / HISTORY SCREEN
   // =========================================================================
+  async function renderFeedback(main) {
+    const { areas, items } = await api.feedback.list();
+    if (state.tab !== 'feedback') return;
+    const draft = state.feedbackDraft;
+    main.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Feedback</h1>
+          <p class="page-subtitle">Ask for a feature or report a problem. The list stays on this computer until you email or export it.</p>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-outline" id="fb-export" ${items.length ? '' : 'disabled'}>Export CSV</button>
+          <button class="btn btn-primary" id="fb-email" ${items.length ? '' : 'disabled'}>Email to Developer</button>
+        </div>
+      </div>
+
+      <form class="card" id="fb-form">
+        <div class="field-row">
+          <div class="field"><label class="label" for="fb-kind">Type</label>
+            <select class="select" id="fb-kind">
+              <option value="idea">Idea or wish</option>
+              <option value="problem">Problem</option>
+            </select></div>
+          <div class="field"><label class="label" for="fb-area">Part of the app</label>
+            <select class="select" id="fb-area">${areas.map((a) => `<option>${esc(a)}</option>`).join('')}</select></div>
+        </div>
+        <div class="field"><label class="label" for="fb-details">What would help, or what went wrong?</label>
+          <textarea class="input" id="fb-details" rows="3" maxlength="2000"></textarea>
+          <div class="item-sub">Do not include patient information. Your name is saved with it.</div></div>
+        <button type="submit" class="btn btn-primary" id="fb-save">Save Feedback</button>
+      </form>
+
+      <div class="section-title">Saved Feedback (${items.length})</div>
+      ${items.length ? items.map((f) => `
+        <div class="card feedback-item">
+          <div>
+            <div><span class="badge ${f.kind === 'problem' ? 'badge-danger' : 'badge-ok'}">${f.kind === 'problem' ? 'Problem' : 'Idea'}</span> <strong>${esc(f.area)}</strong></div>
+            <div class="feedback-text">${esc(f.details)}</div>
+            <div class="item-sub">${esc(f.submitted_by)} · ${esc(toLocalTime(f.submitted_at))} · v${esc(f.app_version)}</div>
+          </div>
+          <button class="btn btn-ghost btn-sm" data-fb-delete="${f.id}">Delete</button>
+        </div>`).join('') : '<div class="empty-state">No feedback saved yet.</div>'}
+    `;
+
+    for (const key of ['kind', 'area', 'details']) {
+      const el = main.querySelector(`#fb-${key}`);
+      el.value = draft[key];
+      el.addEventListener('input', () => { draft[key] = el.value; });
+    }
+    main.querySelector('#fb-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const save = main.querySelector('#fb-save');
+      save.disabled = true; // a double click must not save it twice
+      try {
+        await api.feedback.add({ ...draft });
+      } catch (err) {
+        save.disabled = false;
+        showToast(err.message, 'warn');
+        return;
+      }
+      draft.details = '';
+      showToast('Feedback saved. Email it when you are ready.', 'ok');
+      if (state.tab === 'feedback') await renderFeedback(main);
+    });
+    main.querySelector('#fb-export').addEventListener('click', () => runCsvExport('feedback'));
+    main.querySelector('#fb-email').addEventListener('click', () => runEmailReport('feedback'));
+    main.querySelectorAll('[data-fb-delete]').forEach((btn) => btn.addEventListener('click', () => openModal({
+      title: 'Delete This Feedback?',
+      bodyHtml: '<p style="margin:0">It is removed from this computer. Copies already emailed or exported are not affected.</p>',
+      buttons: [
+        { label: 'Cancel', cls: 'btn-ghost', id: 'fb-delete-cancel' },
+        {
+          label: 'Delete',
+          cls: 'btn-danger',
+          id: 'fb-delete-confirm',
+          onClick: async () => {
+            try {
+              await api.feedback.delete(Number(btn.dataset.fbDelete));
+            } catch (err) {
+              showToast(err.message, 'warn');
+              return false;
+            }
+            await renderFeedback(main);
+          },
+        },
+      ],
+    })));
+  }
+
   async function renderHistory(main) {
     const showLog = state.histTypeFilter === 'custody';
     main.innerHTML = `
@@ -2785,7 +2876,7 @@
 
     async function loadSignIns() {
       const rows = (await api.member.log(state.histSearch)).slice(0, 300);
-      const actions = { sign_in: 'Signed in', sign_out: 'Signed out', auto_sign_out: 'Signed out (idle)', app_closed: 'Signed out (app closed)', code_added: 'Barcode added', code_edited: 'Barcode edited', code_deleted: 'Barcode deleted', stock_added: 'Stock added', stock_imported: 'Stock imported', count_started: 'Count started', count_finished: 'Count finished', email_prepared: 'Report prepared for email', email_draft: 'Email draft opened', stock_edited: 'Stock edited', stock_deleted: 'Stock deleted' };
+      const actions = { sign_in: 'Signed in', sign_out: 'Signed out', auto_sign_out: 'Signed out (idle)', app_closed: 'Signed out (app closed)', code_added: 'Barcode added', code_edited: 'Barcode edited', code_deleted: 'Barcode deleted', stock_added: 'Stock added', stock_imported: 'Stock imported', count_started: 'Count started', count_finished: 'Count finished', email_prepared: 'Report prepared for email', email_draft: 'Email draft opened', stock_edited: 'Stock edited', stock_deleted: 'Stock deleted', feedback_deleted: 'Feedback deleted' };
       const methods = { camera: 'ID scanned, this computer', phone: 'ID scanned, phone', phone_text: 'Printed name, phone', typed: 'Typed, ID not scanned' };
       listEl.innerHTML = !rows.length ? '<div class="empty-state">No entries found.</div>' : rows.map((l) => `
         <div class="card" style="margin-bottom:8px">

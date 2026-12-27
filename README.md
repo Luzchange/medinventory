@@ -40,8 +40,8 @@ A standalone Windows desktop app lives in `desktop/` and shares the authoritativ
     npm run build:win
 
 Outputs:
-- `desktop/dist/MedInventory-1.6.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
-- `desktop/dist/MedInventory-1.6.0-Windows-Portable.exe` (single-file zero-install portable executable)
+- `desktop/dist/MedInventory-1.7.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
+- `desktop/dist/MedInventory-1.7.0-Windows-Portable.exe` (single-file zero-install portable executable)
 - `desktop/dist/win-unpacked/MedInventory.exe` (unpacked fast-launch executable)
 
 Data is stored strictly locally on the device in `%LOCALAPPDATA%\MedInventory\medinventory.db` by default (never roaming profiles), and can be changed anytime inside the app via the header storage chip, **About → Change Storage Folder…**, or **File → Change Local Storage Folder…** (or `--db-path=<path>`). Run verification tests with `npm test` and `node tests/test_exe_e2e.mjs dist/win-unpacked/MedInventory.exe`.
@@ -94,6 +94,14 @@ Format barcode columns as **Text** in a spreadsheet, or it may shorten the numbe
 From version 1.6.0, times in reports and on screen are in East Africa Time and marked `EAT`, for example `2026-12-27 20:35:10 EAT`, whatever the computer's clock is set to. Records are still stored in UTC, so older records show correctly too. Reports exported before 1.6.0 are in UTC.
 
 Version 1.5.0 adds two tables and changes no existing records.
+
+## Feedback for the Developer (v1.7.0)
+
+Open **Feedback** (Alt+8) to ask for a feature or report a problem. Sign in, choose the type and the part of the app, describe it and tap **Save Feedback**. Do not include patient information.
+
+The list stays on that computer; nothing is sent automatically. **Email to Developer** uses the same steps as the reports: enter the developer's address, open the Gmail draft, attach the file and send. That address is remembered separately from the one for stock reports. **Export CSV** saves the same list, with who wrote each entry, when, and the app version.
+
+Version 1.7.0 adds one table and changes no existing records.
 
 ## Scanning with a Laptop Camera (v1.6.0)
 

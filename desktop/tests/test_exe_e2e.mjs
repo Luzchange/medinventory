@@ -507,6 +507,60 @@ async function verifyCount({ cdp, scanUrl }, reportDir, screenshotDir) {
   console.log('[PASS] Inventory count names the counter, keeps or corrects differences, and its report opens in a Gmail draft.');
 }
 
+// Runs after sign-out, so it signs in by name first
+async function verifyFeedback({ cdp }, screenshotDir) {
+  const shot = async (name) => { if (screenshotDir) await cdp.screenshot(path.join(screenshotDir, `${name}.png`)); };
+  assert.match(await cdp.eval(`return await window.medInventory.feedback.add({ kind: 'idea', area: 'Stock', details: 'x' }).then(() => '', (e) => e.message);`), /Sign in/);
+  await cdp.eval(`await window.medInventory.member.signIn('DOE, JANE');`);
+  await cdp.click('#nav-feedback');
+  await cdp.waitFor('#fb-form');
+  assert.equal(await cdp.eval(`return document.getElementById('fb-email').disabled;`), true, 'nothing to send yet');
+  await cdp.fill('#fb-details', 'Warn me when <b>stock</b> is low');
+  await cdp.click('#nav-dash');
+  await cdp.click('#nav-feedback');
+  await cdp.waitFor('#fb-form');
+  assert.equal(await cdp.eval(`return document.getElementById('fb-details').value;`), 'Warn me when <b>stock</b> is low', 'unsaved text survives a tab change');
+  await cdp.click('#fb-save');
+  await cdp.waitFor('.feedback-item');
+  assert.equal(await cdp.text('.feedback-text'), 'Warn me when <b>stock</b> is low');
+  await cdp.eval(`await window.medInventory.feedback.add({ kind: 'problem', area: 'Scan', details: 'The camera is slow to start in a dark room. ' + 'Long text wraps. '.repeat(12) });`);
+  await cdp.click('#nav-dash');
+  await cdp.click('#nav-feedback');
+  await cdp.waitFor('.feedback-item + .feedback-item');
+  await shot('feedback');
+  for (const [size, width, height] of [['tablet', 853, 533], ['narrow', 380, 640]]) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1.5, mobile: false });
+    await sleep(250);
+    const over = await cdp.eval(`return Math.max(...[...document.querySelectorAll('.main-content button, .main-content textarea, .nav-item')].map((e) => e.getBoundingClientRect().right - window.innerWidth));`);
+    assert.ok(over <= 1, `Feedback must fit ${size} (${over})`);
+    const cut = await cdp.eval(`return [...document.querySelectorAll('.nav-text')].filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent).join();`);
+    assert.equal(cut, '', `tab labels are not cut off on ${size}`);
+    await shot(`feedback-${size}`);
+  }
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
+
+  await cdp.click('#fb-email');
+  await cdp.waitFor('#email-file');
+  const csv = fs.readFileSync(path.join(process.env.MEDINVENTORY_REPORT_DIR, await cdp.text('#email-file')), 'utf8');
+  assert.match(csv, /Idea,Stock|Idea,General/);
+  await cdp.fill('#email-to', 'developer@example.com');
+  await shot('feedback-email');
+  await cdp.click('#email-open');
+  await sleep(500);
+  await cdp.click('#email-done');
+  const saved = (type) => cdp.eval(`return (await window.medInventory.email.prepare('${type}')).savedTo;`);
+  assert.equal(await saved('feedback'), 'developer@example.com');
+  assert.equal(await saved('balances'), '', 'the developer address is not used for stock reports');
+
+  await cdp.click('[data-fb-delete]');
+  await cdp.click('#fb-delete-confirm');
+  await sleep(400);
+  assert.equal(await cdp.eval(`return document.querySelectorAll('.feedback-item').length;`), 1);
+  await cdp.eval('await window.medInventory.member.signOut();');
+  assert.equal(cdp.exceptions.length, 0, cdp.exceptions.join('; '));
+  console.log('[PASS] Feedback is saved with a name, survives tab changes, fits tablets, and is emailed to its own address.');
+}
+
 // Feeds drawn pictures to the scanner in place of a webcam: a slightly blurred UPC, a black picture, and a blocked camera
 async function verifyCameraScan({ cdp }, screenshotDir) {
   await cdp.click('#nav-scan');
@@ -1041,6 +1095,7 @@ async function main() {
     await verifyDispenseAndScan(session, screenshotDir);
     await verifyImport(session, importFile, screenshotDir);
     await verifyCount(session, reportDir, screenshotDir);
+    await verifyFeedback(session, screenshotDir);
     await verifyCameraScan(session, screenshotDir);
     await stopExe(session.child, session.cdp);
     session = null;

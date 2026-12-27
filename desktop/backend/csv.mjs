@@ -3,6 +3,7 @@ import path from 'node:path';
 import { listMedications, listLocalCodes } from './db.mjs';
 import { getFinishedCount, lastCounts } from './count.mjs';
 import { listOutstandingCheckouts, listInventoryEvents } from '../core/ledger.js';
+import { FEEDBACK_KINDS, listFeedback } from './feedback.mjs';
 import { localDate, toLocalTime } from '../core/time.js';
 
 export const esc = (v) => {
@@ -50,7 +51,7 @@ export const LOCAL_CODES_COLUMNS = [
 
 // Stored in UTC, written to reports in East Africa Time
 const TIME_COLUMNS = new Set([
-  'updated_at', 'created_at', 'last_counted_at', 'counted_at', 'started_at', 'finished_at', 'event_timestamp', 'issued_at', 'logged_at',
+  'updated_at', 'created_at', 'last_counted_at', 'counted_at', 'started_at', 'finished_at', 'event_timestamp', 'issued_at', 'logged_at', 'submitted_at',
 ]);
 
 export function buildCsv(columns, rows) {
@@ -261,6 +262,18 @@ export async function buildCustodyLogCsv(db) {
     defaultFilename: `id-sign-in-log-${localDate()}.csv`,
     rowCount: rows.length,
     content: '\uFEFF' + buildCsv(CUSTODY_COLUMNS, rows),
+  };
+}
+
+export const FEEDBACK_COLUMNS = ['id', 'type', 'area', 'details', 'submitted_by', 'submitted_at', 'app_version'];
+
+export async function buildFeedbackCsv(db) {
+  const rows = (await listFeedback(db)).map((f) => ({ ...f, type: FEEDBACK_KINDS[f.kind] }));
+  if (!rows.length) throw new Error('No feedback has been saved yet.');
+  return {
+    defaultFilename: `medinventory-feedback-${localDate()}.csv`,
+    rowCount: rows.length,
+    content: '\uFEFF' + buildCsv(FEEDBACK_COLUMNS, rows),
   };
 }
 
