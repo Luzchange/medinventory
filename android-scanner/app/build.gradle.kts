@@ -50,6 +50,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    // ./gradlew testReleaseUnitTest -PscanServer=127.0.0.1:8765 also tests against a running MedInventory
+    testOptions.unitTests.isIncludeAndroidResources = true
+    testOptions.unitTests.all { it.systemProperty("scanServer", project.findProperty("scanServer") ?: "") }
     buildFeatures { viewBinding = true }
     packaging { jniLibs.useLegacyPackaging = false }
 }
@@ -64,4 +67,6 @@ dependencies {
     implementation("com.google.mlkit:barcode-scanning:17.3.0") // bundled model: works offline
     implementation("com.google.zxing:core:3.5.3") // GS1 DataBar, which ML Kit does not read
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("org.json:json:20240303") // Android ships this; plain JVM tests need a copy
 }
