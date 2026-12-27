@@ -20,8 +20,8 @@ android {
         applicationId = "com.medinventory.scanner"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 3
+        versionName = "1.1.1"
     }
 
     signingConfigs {
@@ -65,6 +65,7 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.camera:camera-view:$camerax")
     implementation("com.google.mlkit:barcode-scanning:17.3.0") // bundled model: works offline
+    implementation("com.google.mlkit:text-recognition:16.0.1") // bundled model: printed names on IDs
     implementation("com.google.zxing:core:3.5.3") // GS1 DataBar, which ML Kit does not read
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")

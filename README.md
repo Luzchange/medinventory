@@ -7,7 +7,7 @@ Features: Expo Camera barcode scanning, openFDA NDC lookup, local SQLite invento
 - **Windows 10/11:** [MedInventory-1.3.1-Windows-Setup.exe](https://github.com/Luzchange/medinventory/releases/download/v1.3.1/MedInventory-1.3.1-Windows-Setup.exe) (104 MB)
 - **Android phone scanner:** [MedInventory-Scanner-1.1.1.apk](https://github.com/Luzchange/medinventory/releases/download/v1.3.1/MedInventory-Scanner-1.1.1.apk) (35 MB)
 
-Install steps are under [Phone Barcode Scanner](#phone-barcode-scanner-android). Read the [release notes](https://github.com/Luzchange/medinventory/releases/tag/v1.3.1) first: they cover what is new, what has not been tested, and the approval needed before scanning military IDs. The ID card sign-in in v1.3.1 comes from [pull request #2](https://github.com/Luzchange/medinventory/pull/2), so its code is not on this branch yet.
+Install steps are under [Phone Barcode Scanner](#phone-barcode-scanner-android). Read the [release notes](https://github.com/Luzchange/medinventory/releases/tag/v1.3.1) first: they cover what is new, what has not been tested, and the approval needed before scanning military IDs.
 
 ## Offline FDA NDC Database (v1.1.0)
 Both the Android and Windows apps bundle a read-only copy of the FDA **National Drug Code Directory** (`assets/fda_ndc.db`, ~37 MB, ~139k products / ~257k package NDCs). Scan lookup order:
@@ -40,8 +40,8 @@ A standalone Windows desktop app lives in `desktop/` and shares the authoritativ
     npm run build:win
 
 Outputs:
-- `desktop/dist/MedInventory-1.2.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
-- `desktop/dist/MedInventory-1.2.0-Windows-Portable.exe` (single-file zero-install portable executable)
+- `desktop/dist/MedInventory-1.3.1-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
+- `desktop/dist/MedInventory-1.3.1-Windows-Portable.exe` (single-file zero-install portable executable)
 - `desktop/dist/win-unpacked/MedInventory.exe` (unpacked fast-launch executable)
 
 Data is stored strictly locally on the device in `%LOCALAPPDATA%\MedInventory\medinventory.db` by default (never roaming profiles), and can be changed anytime inside the app via the header storage chip, **About → Change Storage Folder…**, or **File → Change Local Storage Folder…** (or `--db-path=<path>`). Run verification tests with `npm test` and `node tests/test_exe_e2e.mjs dist/win-unpacked/MedInventory.exe`.
@@ -54,13 +54,37 @@ Data is stored strictly locally on the device in `%LOCALAPPDATA%\MedInventory\me
    - **Will Return**: the check-out stays `OPEN` under Outstanding until it is reconciled.
 3. Choose the receiving team (`AF Provider`, `Army Medic`, `AF Technician`, `CADJ Provider`) and tap Check Out.
 
-There is no confirmation step. **Undo** on the message reverses the check-out through the ledger. The app remembers the last choice in step 2. The operator name in the audit log is filled in automatically.
+There is no confirmation step. **Undo** on the message reverses the check-out through the ledger. The app remembers the last choice in step 2. The name in the audit log is the signed-in member (see below).
 
 To clear items already outstanding, tap **Mark All Consumed / Gone** or **Waste / Loss** on the card, or open **Reconcile** to close only part of the quantity. The team list is `RECEIVING_TEAMS` in `src/ledger.js`.
 
-The database format has not changed, so an existing `medinventory.db` opens as is.
+An existing `medinventory.db` opens as is. Version 1.3.0 adds one table and one column and changes no existing records.
 
 **Export CSV:** the Stock, Outstanding and Ledger files start with `Name`, `Dose`, `Quantity`, `Expiration`, followed by the other tracking columns. In the Outstanding file, `Quantity` is what is still out.
+
+## Signing In with an ID Card (v1.3.0)
+
+Checking out, returning, reconciling, and editing stock or saved barcodes need a signed-in member. Every entry in the Ledger then carries that member's name. Without a sign-in, records can be viewed and exported but not changed.
+
+**Get approval first.** Federal rules limit copying and scanning of military IDs, and DoD guidance has told members not to let others scan their CAC. Check with your security, privacy or legal office before scanning real cards.
+
+1. Open MedInventory. The **Sign In with ID** window opens; later, use **Sign In** or your name in the top bar.
+2. Scan the ID, one of two ways:
+   - **Laptop camera:** hold the wide barcode flat and close to the camera. It is on the front of a CAC, and on the back of dependent and retiree IDs and driver's licenses.
+   - **Phone:** in MedInventory Scanner 1.1.1, turn on **ID Card** and point it at the card. If it finds no barcode, it reads the printed name on the front.
+3. Check the name and tap **Sign In**.
+
+If a card will not scan, type the name. The Ledger then marks it `typed, ID not scanned`. A name the phone read from the printed text is marked `printed name, barcode not read`.
+
+The member is signed out after 15 idle minutes, when the app closes, or with **Sign Out**. At check-out, **Received By → Scan ID** also records who took the medication, shown on the check-out entry only.
+
+**Ledger → Sign-Ins & Edits** lists sign-ins, sign-outs, and each stock or saved-barcode edit with its old and new values. It has its own CSV export. A crash or power loss leaves no sign-out entry. The movement CSV has a `received_by` column.
+
+- **Saved:** name, rank, last 4 of the ID number, how it was read, and the time.
+- **Not saved:** card pictures, the barcode contents, Social Security number, birth date or full ID number.
+- **Limits:** a scan shows the name on the card. It does not prove the card is genuine or belongs to the person holding it. The CAC layout comes from a public 2011 DoD sample, and newer cards may differ. The phone sends the name over the local network without encryption or a password, so while an ID window is open, any device on that network can send a name that is recorded as scanned. Use a trusted network, and check the name against the card before confirming.
+
+Medication scanning ignores ID barcodes: they are not shown, looked up or saved.
 
 ## Phone Barcode Scanner (Android)
 
@@ -115,7 +139,7 @@ netsh advfirewall firewall add rule name="MedInventory Scanner" dir=in action=al
 
 If several lots are in stock, the tablet asks you to select the lot. Scans are ignored while a dialog is open on the tablet. Guest and corporate Wi-Fi often block devices from reaching each other; use the hotspot there. If the tablet's IP address changes, scan the QR code again.
 
-The endpoint (`POST /api/scan` with `{"code": "..."}`) accepts local network addresses only and has no password. It can look up medication and fill the screen, but cannot change stock. The **Scanner** window turns it off or changes the port.
+The endpoint (`POST /api/scan` with `{"code": "..."}`) accepts local network addresses only and has no password. It can look up medication and fill the screen, but cannot change stock. `POST /api/id` accepts a name, rank and last 4 only while an ID window is open on the tablet, and someone must confirm it there. The **Scanner** window turns both off or changes the port.
 
 ### Build the APK
 
@@ -136,4 +160,4 @@ Open this folder as a workspace, then ask the agent: "Run npm install and npx ex
 - openFDA allows limited requests without an API key; add `&api_key=KEY` in src/ndc.js for higher quota.
 - openFDA data is informational and not a substitute for clinical or pharmacy verification.
 - **Locally Developed QR Codes & Custom Barcodes:** Store and manage in-house QR codes (QRC), Code 128/1D barcodes, and DataMatrix codes offline under **Stock → Local QR / Barcodes** (with built-in SVG QR/Code 128 label preview, SVG export, print support, and CSV export). Scanning any stored local code resolves offline first and matches linked stock in Scan, Stock, and Check Out.
-- **Disclaimer — No HIPAA / PHI or PII:** Inventory is stored only on-device. MedInventory is NOT HIPAA-compliant software — do not enter or store Protected Health Information (PHI), patient names, medical record numbers, or Personally Identifiable Information (PII) anywhere in the application.
+- **Disclaimer — No HIPAA / PHI or PII:** Inventory is stored only on-device. MedInventory is NOT HIPAA-compliant software — do not enter or store Protected Health Information (PHI), patient names, medical record numbers, or Personally Identifiable Information (PII) anywhere in the application. The one exception is the member name, rank and last 4 of the ID number recorded by ID sign-in.

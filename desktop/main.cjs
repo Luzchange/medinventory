@@ -8,6 +8,7 @@ let mainWindow = null;
 let service = null;
 let createServiceFn = null;
 let scanServer = null;
+let custody = null;
 
 function getDefaultLocalDataDir() {
   if (process.platform === 'win32') {
@@ -97,6 +98,53 @@ function deliverScan(result) {
   mainWindow.webContents.send('scan:received', result);
   return true;
 }
+
+function sendToWindow(channel, payload) {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  mainWindow.webContents.send(channel, payload);
+  return true;
+}
+
+// An ID card read by the phone, for the dialog that is open now
+function deliverIdentity(payload) {
+  const person = custody.receiveFromPhone(payload);
+  return Boolean(person) && sendToWindow('member:card', person);
+}
+
+// Every stock change needs a signed-in member, whose name replaces whatever the window sent
+const asMember = (fn) => wrapIpc(async (payload) => fn({ ...payload, operator: await custody.requireLabel() }));
+
+const STOCK_FIELDS = { quantity: 'quantity', stock_unit: 'unit', lot_number: 'lot', expiry_date: 'expires', location: 'location', notes: 'notes' };
+const CODE_FIELDS = {
+  code_value: 'code', code_type: 'type', label: 'label', medication_id: 'linked stock', brand_name: 'brand', generic_name: 'generic', ndc: 'NDC',
+  strength: 'strength', dosage_form: 'form', route: 'route', labeler: 'labeler', stock_unit: 'unit', lot_number: 'lot', expiry_date: 'expires', location: 'location', notes: 'notes',
+};
+const stockName = (m) => `${[m.brand_name || m.generic_name || m.ndc, m.strength].filter(Boolean).join(' ')}, lot ${m.lot_number || 'N/A'}`;
+const codeName = (c) => `${c.label || c.code_value} (${c.code_value})`;
+
+// Needs a signed-in member, then logs what the edit changed. `find` returns the record before and after it.
+const loggedEdit = ({ added, edited, deleted }, find, name, fields, fn) => wrapIpc(async (...args) => {
+  await custody.requireLabel();
+  const before = await find(args[0]);
+  const result = await fn(...args);
+  const after = (before || result) ? await find(before || result) : null;
+  if (!before && !after) return result; // the record was already gone
+  if (!after) await custody.recordEdit(deleted, name(before));
+  else if (!before) await custody.recordEdit(added, `${name(after)}${after.quantity === undefined ? '' : `: ${after.quantity} ${after.stock_unit}`}`);
+  else {
+    const changes = custody.describeChanges(before, after, fields);
+    if (changes) await custody.recordEdit(edited, `${name(before)}: ${changes}`);
+  }
+  return result;
+});
+
+const STOCK_ACTIONS = { added: 'stock_added', edited: 'stock_edited', deleted: 'stock_deleted' };
+const CODE_ACTIONS = { added: 'code_added', edited: 'code_edited', deleted: 'code_deleted' };
+// meds:add always creates a row, so only an ID (edit, delete) or a saved result can be looked up
+const findStock = (ref) => (typeof ref === 'object' && !(ref && ref.id) ? null : service.getMedication(typeof ref === 'object' ? ref.id : ref));
+const findCode = (ref) => service.getLocalCode(typeof ref === 'object' ? ref : { id: ref });
+const stockEdit = (fn) => loggedEdit(STOCK_ACTIONS, findStock, stockName, STOCK_FIELDS, fn);
+const codeEdit = (fn) => loggedEdit(CODE_ACTIONS, findCode, codeName, CODE_FIELDS, fn);
 
 function getCliOrEnvDbOverride() {
   for (const arg of process.argv) {
@@ -409,28 +457,39 @@ function registerIpcHandlers() {
   ipcMain.handle('app:resetDbFolder', wrapIpc(() => handleResetDbFolder()));
 
   ipcMain.handle('meds:list', wrapIpc((search) => service.listMedications(search)));
-  ipcMain.handle('meds:add', wrapIpc((payload) => service.addMedication(payload)));
-  ipcMain.handle('meds:update', wrapIpc((id, payload) => service.updateMedication(id, payload)));
-  ipcMain.handle('meds:delete', wrapIpc((id) => service.deleteMedication(id)));
+  ipcMain.handle('meds:add', stockEdit((payload) => service.addMedication(payload)));
+  ipcMain.handle('meds:update', stockEdit((id, payload) => service.updateMedication(id, payload)));
+  ipcMain.handle('meds:delete', stockEdit((id) => service.deleteMedication(id)));
   ipcMain.handle('meds:findByNdc', wrapIpc((ndc) => service.findByNdc(ndc)));
   ipcMain.handle('meds:findByBarcode', wrapIpc((code) => service.findByBarcode(code)));
   ipcMain.handle('meds:lookupBarcode', wrapIpc((rawCode) => service.lookupBarcode(rawCode)));
 
   ipcMain.handle('codes:list', wrapIpc((search) => service.listLocalCodes(search)));
   ipcMain.handle('codes:find', wrapIpc((codeValue) => service.findLocalCode(codeValue)));
-  ipcMain.handle('codes:save', wrapIpc((payload) => service.saveLocalCode(payload)));
-  ipcMain.handle('codes:delete', wrapIpc((id) => service.deleteLocalCode(id)));
+  ipcMain.handle('codes:save', codeEdit((payload) => service.saveLocalCode(payload)));
+  ipcMain.handle('codes:delete', codeEdit((id) => service.deleteLocalCode(id)));
 
   ipcMain.handle('ledger:dashboard', wrapIpc((options) => service.getDashboard(options)));
-  ipcMain.handle('ledger:checkout', wrapIpc((payload) => service.processCheckout(payload)));
-  ipcMain.handle('ledger:return', wrapIpc((payload) => service.processReturn(payload)));
-  ipcMain.handle('ledger:reconcile', wrapIpc((payload) => service.processReconciliation(payload)));
-  ipcMain.handle('ledger:closeLine', wrapIpc((payload) => service.closeOutstandingLine(payload)));
-  ipcMain.handle('ledger:unlinkedReturn', wrapIpc((payload) => service.processUnlinkedReturn(payload)));
-  ipcMain.handle('ledger:reversal', wrapIpc((payload) => service.processReversal(payload)));
+  ipcMain.handle('ledger:checkout', asMember((payload) => service.processCheckout(payload)));
+  ipcMain.handle('ledger:return', asMember((payload) => service.processReturn(payload)));
+  ipcMain.handle('ledger:reconcile', asMember((payload) => service.processReconciliation(payload)));
+  ipcMain.handle('ledger:closeLine', asMember((payload) => service.closeOutstandingLine(payload)));
+  ipcMain.handle('ledger:unlinkedReturn', asMember((payload) => service.processUnlinkedReturn(payload)));
+  ipcMain.handle('ledger:reversal', asMember((payload) => service.processReversal(payload)));
   ipcMain.handle('ledger:outstanding', wrapIpc((search) => service.listOutstanding(search)));
   ipcMain.handle('ledger:events', wrapIpc((options) => service.listEvents(options)));
   ipcMain.handle('ledger:quarantine', wrapIpc((search) => service.listQuarantine(search)));
+
+  ipcMain.handle('member:current', wrapIpc(() => custody.current()));
+  ipcMain.handle('member:openDialog', wrapIpc(() => custody.openDialog()));
+  ipcMain.handle('member:closeDialog', wrapIpc(() => custody.closeDialog()));
+  ipcMain.handle('member:readCard', wrapIpc((raw) => custody.readCard(raw)));
+  ipcMain.handle('member:signIn', wrapIpc((name) => custody.signIn(name)));
+  ipcMain.handle('member:signOut', wrapIpc(() => custody.signOut()));
+  ipcMain.handle('member:recipient', wrapIpc((name) => custody.recipient(name)));
+  ipcMain.handle('member:isIdBarcode', wrapIpc((raw) => custody.isIdBarcode(raw)));
+  ipcMain.handle('member:touch', wrapIpc(() => custody.touch()));
+  ipcMain.handle('member:log', wrapIpc((search) => custody.list(search)));
 
   ipcMain.handle('scan:status', wrapIpc(() => getScanStatus()));
   ipcMain.handle('scan:configure', wrapIpc((options) => handleConfigureScan(options)));
@@ -548,7 +607,12 @@ if (!gotLock) {
       version: app.getVersion(),
       resolveScan: (payload) => service.resolveScan(payload), // read `service` late: it is replaced when the storage folder changes
       onScan: deliverScan,
+      onIdentity: deliverIdentity,
     });
+
+    const { createCustody } = await import(pathToFileURL(path.join(__dirname, 'backend', 'custody.mjs')).href);
+    custody = createCustody({ getDb: () => service.db, onChange: (member) => sendToWindow('member:changed', member) });
+    setInterval(() => custody.checkIdle().catch((err) => console.error('Sign-out failed:', err)), 15000);
 
     registerIpcHandlers();
     buildAppMenu();
@@ -565,12 +629,21 @@ if (!gotLock) {
     app.quit();
   });
 
-  app.on('before-quit', async () => {
+  // Electron does not wait for async work here, so hold the first quit until the sign-out is saved
+  let closing = false;
+  app.on('before-quit', async (event) => {
+    if (closing) return;
+    closing = true;
+    event.preventDefault();
     if (scanServer) scanServer.stop();
-    if (service) {
-      try {
-        await service.close();
-      } catch {}
+    try {
+      if (custody) await custody.signOut('app_closed');
+    } catch (err) {
+      console.error('Sign-out failed:', err);
     }
+    try {
+      if (service) await service.close();
+    } catch {}
+    app.quit();
   });
 }

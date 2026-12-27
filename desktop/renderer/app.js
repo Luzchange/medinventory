@@ -6,7 +6,8 @@
     tab: 'dash',
     periodDays: 30,
     appInfo: null,
-    operatorName: localStorage.getItem('medinv_operator') || 'Staff Nurse / Tech',
+    member: null, // signed-in member; the main process holds the authoritative copy
+    idCameraId: '',
     // Navigation context
     preselectedCheckoutId: null,
     // Screen local states
@@ -78,13 +79,6 @@
       case 'waste_loss': return { cls: 'badge-danger', label: 'WASTE / LOSS', color: 'var(--danger)' };
       case 'correction_reversal': return { cls: 'badge-mute', label: 'REVERSAL', color: '#475569' };
       default: return { cls: 'badge-mute', label: String(type || '').toUpperCase(), color: 'var(--mute)' };
-    }
-  }
-
-  function saveOperator(name) {
-    if (name && name.trim()) {
-      state.operatorName = name.trim();
-      localStorage.setItem('medinv_operator', state.operatorName);
     }
   }
 
@@ -524,6 +518,7 @@
         <div class="banner banner-warn" style="margin-bottom:12px">
           <strong>⚠️ DISCLAIMER — NO HIPAA / PHI OR PII:</strong>
           Do not enter or store patient names, medical record numbers, Protected Health Information (PHI), or Personally Identifiable Information (PII) in MedInventory.
+          The one exception is staff: ID sign-in stores the member's name, rank and last 4 of the ID number for chain of custody.
         </div>
 
         <p style="margin:0 0 8px; font-size:13px">
@@ -675,7 +670,7 @@
   async function undoEvents(eventIds) {
     try {
       for (const id of eventIds) {
-        await api.ledger.reversal({ target_event_id: id, reason: 'Undone by operator', operator: state.operatorName });
+        await api.ledger.reversal({ target_event_id: id, reason: 'Undone by operator' });
       }
       showToast('Undone. The reversal is recorded in the ledger.', 'info');
     } catch (err) {
@@ -687,8 +682,17 @@
 
   // ---------------- Modal ----------------
   let currentModalClose = null;
+  let modalCleanup = null; // runs when the modal closes or another replaces it
 
-  function openModal({ title, bodyHtml, buttons = [], onMount, dismissible = true }) {
+  function runModalCleanup() {
+    const cleanup = modalCleanup;
+    modalCleanup = null;
+    if (cleanup) cleanup();
+  }
+
+  function openModal({ title, bodyHtml, buttons = [], onMount, onClose = null, dismissible = true }) {
+    runModalCleanup();
+    modalCleanup = onClose;
     const backdrop = document.getElementById('modal-backdrop');
     const titleEl = document.getElementById('modal-title');
     const bodyEl = document.getElementById('modal-body');
@@ -729,6 +733,7 @@
   function closeModal() {
     document.getElementById('modal-backdrop').classList.add('hidden');
     currentModalClose = null;
+    runModalCleanup();
   }
 
   document.getElementById('modal-close-x').addEventListener('click', () => {
@@ -740,6 +745,167 @@
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && currentModalClose) closeModal();
   });
+
+  // ---------------- ID Sign-In ----------------
+  function setMember(member) {
+    state.member = member;
+    const btn = document.getElementById('btn-member');
+    btn.textContent = member ? `${member.rank} ${member.name}`.trim() : 'Sign In';
+    btn.title = member ? `Signed in as ${member.label}` : 'Scan your ID to sign in';
+    btn.classList.toggle('signed-out', !member);
+  }
+
+  const READ_HOW = {
+    camera: 'Read from the ID barcode by this camera.',
+    phone: 'Read from the ID barcode by the phone.',
+    phone_text: 'Read from the printed name by the phone. Check the spelling.',
+  };
+  let onPhoneCard = null; // set while an ID dialog is open
+
+  function openIdDialog({ title, confirmLabel, onConfirm }) {
+    let closed = false;
+    let controls = null;
+    let cameraRun = 0;
+    let card = null;
+    const el = (id) => document.getElementById(id);
+
+    function stopCamera() {
+      cameraRun += 1;
+      if (controls) controls.stop();
+      controls = null;
+    }
+
+    function showCard(person) {
+      if (closed) return;
+      stopCamera();
+      card = person;
+      el('id-name').value = person.name;
+      el('id-camera').classList.add('hidden');
+      el('id-again').classList.remove('hidden');
+      el('id-status').textContent = [READ_HOW[person.method], person.rank && `Rank ${person.rank}.`, person.id_last4 && `ID ending ${person.id_last4}.`].filter(Boolean).join(' ');
+      el('id-confirm').focus();
+    }
+
+    async function startCamera() {
+      stopCamera();
+      const run = cameraRun;
+      const stale = () => closed || run !== cameraRun;
+      el('id-camera').classList.remove('hidden');
+      el('id-again').classList.add('hidden');
+      el('id-status').textContent = 'Starting camera…';
+      try {
+        // The bars are fine: the default 640x480 is too coarse to separate them
+        const video = { width: { ideal: 1920 }, height: { ideal: 1080 }, ...(state.idCameraId ? { deviceId: { exact: state.idCameraId } } : {}) };
+        let busy = false;
+        const started = await new window.ZXingBrowser.BrowserPDF417Reader().decodeFromConstraints({ video }, el('id-video'), async (result) => {
+          if (!result || busy || stale()) return;
+          busy = true;
+          try {
+            const person = await api.member.readCard(result.getText());
+            if (!stale()) showCard(person);
+          } catch (err) {
+            if (!stale()) el('id-status').textContent = err.message;
+          }
+          busy = false;
+        });
+        if (stale()) return started.stop();
+        controls = started;
+        el('id-status').textContent = 'Fill the frame with the barcode on the ID and hold still.';
+        const devices = await window.ZXingBrowser.BrowserCodeReader.listVideoInputDevices();
+        if (stale() || devices.length < 2) return;
+        const active = el('id-video').srcObject.getVideoTracks()[0].getSettings().deviceId;
+        el('id-camera-select').innerHTML = devices.map((d, i) =>
+          `<option value="${esc(d.deviceId)}" ${d.deviceId === active ? 'selected' : ''}>${esc(d.label || `Camera ${i + 1}`)}</option>`).join('');
+        el('id-camera-select').classList.remove('hidden');
+      } catch {
+        if (stale()) return;
+        state.idCameraId = '';
+        el('id-camera').classList.add('hidden');
+        el('id-again').classList.remove('hidden');
+        el('id-status').textContent = 'No camera is available. Use the phone scanner, or type the name.';
+      }
+    }
+
+    openModal({
+      title,
+      bodyHtml: `
+        <div id="id-camera">
+          <div class="webcam-box"><video id="id-video" muted playsinline></video><div class="webcam-reticle"></div></div>
+          <select class="select hidden" id="id-camera-select" aria-label="Camera" style="margin-top:8px"></select>
+        </div>
+        <div class="id-status">
+          <span id="id-status" role="status"></span>
+          <button type="button" class="btn btn-outline btn-sm hidden" id="id-again">Scan Again</button>
+        </div>
+        <div class="field">
+          <label class="label" for="id-name">Name</label>
+          <input type="text" class="input" id="id-name" placeholder="LAST, FIRST" maxlength="80" autocomplete="off" />
+        </div>
+        <div class="item-sub">
+          The barcode is on the front of a CAC and the back of other IDs. To use the phone, turn on <strong>ID Card</strong> in MedInventory Scanner.
+          No picture is saved. The app keeps the name, rank and last 4 of the ID number.
+        </div>
+      `,
+      onMount: () => {
+        api.member.openDialog();
+        onPhoneCard = showCard;
+        el('id-again').addEventListener('click', () => { el('id-name').value = ''; startCamera(); });
+        el('id-camera-select').addEventListener('change', (e) => { state.idCameraId = e.target.value; startCamera(); });
+        el('id-name').addEventListener('input', (e) => {
+          if (card && e.target.value.trim().toUpperCase() !== card.name) el('id-status').textContent = 'Name edited. It will be recorded as typed, not scanned.';
+        });
+        el('id-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') el('id-confirm').click(); });
+        startCamera();
+      },
+      onClose: () => {
+        closed = true;
+        onPhoneCard = null;
+        stopCamera();
+        api.member.closeDialog();
+      },
+      buttons: [
+        { label: 'Cancel', id: 'id-cancel', cls: 'btn-ghost' },
+        {
+          label: confirmLabel,
+          id: 'id-confirm',
+          cls: 'btn-primary',
+          onClick: async () => {
+            try {
+              await onConfirm(el('id-name').value);
+            } catch (err) {
+              showToast(err.message, 'warn');
+              return false;
+            }
+          },
+        },
+      ],
+    });
+  }
+
+  const openSignIn = () => openIdDialog({
+    title: 'Sign In with ID',
+    confirmLabel: 'Sign In',
+    onConfirm: async (name) => {
+      setMember(await api.member.signIn(name));
+      showToast(`Signed in as ${state.member.name}.`, 'ok');
+    },
+  });
+
+  function openMemberMenu() {
+    if (!state.member) return openSignIn();
+    openModal({
+      title: 'Signed In',
+      bodyHtml: `
+        <div class="item-title">${esc(state.member.label)}</div>
+        <p class="item-sub">Check-outs, returns and edits are recorded under this name. You are signed out after 15 minutes without activity.</p>
+      `,
+      buttons: [
+        { label: 'Close', cls: 'btn-ghost' },
+        { label: 'Switch Member', id: 'member-switch', cls: 'btn-outline', onClick: () => { openSignIn(); return false; } },
+        { label: 'Sign Out', id: 'member-sign-out', cls: 'btn-primary', onClick: async () => { await api.member.signOut(); } },
+      ],
+    });
+  }
 
   // ---------------- Webcam Cleanup ----------------
   function stopWebcam() {
@@ -1042,6 +1208,14 @@
               ${((state.appInfo && state.appInfo.receivingTeams) || []).map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}
             </select>
           </div>
+          <div class="field">
+            <span class="label">Received By (Optional)</span>
+            <div class="id-status" style="margin:0">
+              <span id="co-receiver"></span>
+              <button type="button" class="btn btn-ghost btn-sm hidden" id="co-receiver-clear">Clear</button>
+              <button type="button" class="btn btn-outline btn-sm" id="co-receiver-scan">Scan ID</button>
+            </div>
+          </div>
           <div class="field-row">
             <div class="field">
               <label class="label" for="co-dest">Destination or Purpose</label>
@@ -1070,6 +1244,14 @@
     const previewEl = main.querySelector('#co-balance-preview');
     const submitBtn = main.querySelector('#co-submit-btn');
     const operationId = `op_co_${crypto.randomUUID()}`; // one per form, so a double tap cannot check out twice
+
+    let receiver = null;
+
+    function setReceiver(person) {
+      receiver = person;
+      main.querySelector('#co-receiver').textContent = person ? person.label : 'Person taking the medication';
+      main.querySelector('#co-receiver-clear').classList.toggle('hidden', !person);
+    }
 
     function updateModeUi() {
       for (const [id, on] of [['#co-mode-dispense', !state.coWillReturn], ['#co-mode-return', state.coWillReturn]]) {
@@ -1166,6 +1348,14 @@
     qtyEl.addEventListener('input', updateSelectedUi);
     main.querySelector('#co-cancel-btn').addEventListener('click', () => navigate('dash'));
 
+    setReceiver(null);
+    main.querySelector('#co-receiver-clear').addEventListener('click', () => setReceiver(null));
+    main.querySelector('#co-receiver-scan').addEventListener('click', () => openIdDialog({
+      title: "Scan Receiver's ID",
+      confirmLabel: 'Use This Name',
+      onConfirm: async (name) => setReceiver(await api.member.recipient(name)),
+    }));
+
     main.querySelector('#co-mode-dispense').addEventListener('click', () => setMode(false));
     main.querySelector('#co-mode-return').addEventListener('click', () => setMode(true));
 
@@ -1182,6 +1372,7 @@
       const team = main.querySelector('#co-person').value;
       if (!team) return showToast('Please select the receiving team.', 'warn');
       const willReturn = state.coWillReturn;
+      if (!state.member) return openSignIn();
 
       submitBtn.disabled = true;
       try {
@@ -1196,7 +1387,7 @@
           destination: main.querySelector('#co-dest').value.trim(),
           expected_return_date: willReturn ? main.querySelector('#co-exp-date').value.trim() : '',
           notes: main.querySelector('#co-notes').value.trim(),
-          operator: state.operatorName, // session value, never prompted
+          received_by: receiver ? receiver.label : '',
           will_return: willReturn,
           operation_id: operationId,
         });
@@ -1297,7 +1488,6 @@
         type,
         quantity,
         reason,
-        operator: state.operatorName,
       });
       if (res.already_closed) {
         showToast('This check-out is already closed.', 'info');
@@ -1409,14 +1599,10 @@
             </div>
           ` : ''}
 
-          <div class="field-row">
+          <div>
             <div class="field">
               <label class="label" for="ret-loc">Return Location</label>
               <input type="text" class="input" id="ret-loc" placeholder="${esc(item.source_location || 'Pharmacy Shelf')}" value="${esc(item.source_location || '')}" />
-            </div>
-            <div class="field">
-              <label class="label" for="ret-operator">Receiving Operator</label>
-              <input type="text" class="input" id="ret-operator" value="${esc(state.operatorName)}" />
             </div>
           </div>
           <div class="field">
@@ -1444,10 +1630,6 @@
             </div>
           </div>
 
-          <div class="field">
-            <label class="label" for="rec-operator">Recording Operator</label>
-            <input type="text" class="input" id="rec-operator" value="${esc(state.operatorName)}" />
-          </div>
 
           <div class="field">
             <label class="label" for="rec-reason">
@@ -1509,8 +1691,6 @@
           if (qty > item.outstanding) return showToast(`Over-return prevented: only ${item.outstanding} ${item.stock_unit} outstanding.`, 'error');
           const loc = formCard.querySelector('#ret-loc').value.trim();
           const reason = formCard.querySelector('#ret-reason').value.trim();
-          const operator = formCard.querySelector('#ret-operator').value.trim() || 'Operator';
-          saveOperator(operator);
 
           openModal({
             title: 'Confirm Physical Return',
@@ -1538,7 +1718,6 @@
                       condition: state.retCondition,
                       reason,
                       return_location: loc || item.source_location,
-                      operator,
                     });
                     if (res.autoQuarantined) {
                       showToast(`Auto-quarantined: ${res.reason}`, 'warn');
@@ -1575,8 +1754,6 @@
           if (state.recType !== 'consumption' && !reason) {
             return showToast(`An explanation/reason is required when recording ${state.recType}.`, 'warn');
           }
-          const operator = formCard.querySelector('#rec-operator').value.trim() || 'Operator';
-          saveOperator(operator);
 
           openModal({
             title: 'Confirm Accountability Record',
@@ -1600,7 +1777,6 @@
                       quantity: qty,
                       type: state.recType,
                       reason,
-                      operator,
                     });
                     showToast('Reconciliation recorded in audit ledger.', 'ok');
                     state.retSelectedItem = null;
@@ -1719,14 +1895,10 @@
             `).join('')}
           </div>
         </div>
-        <div class="field-row">
+        <div>
           <div class="field">
             <label class="label" for="unl-loc">Quarantine Location</label>
             <input type="text" class="input" id="unl-loc" value="Quarantine Area" />
-          </div>
-          <div class="field">
-            <label class="label" for="unl-operator">Received By</label>
-            <input type="text" class="input" id="unl-operator" value="${esc(state.operatorName)}" />
           </div>
         </div>
         <div class="field">
@@ -1750,9 +1922,7 @@
       const qty = parseInt(container.querySelector('#unl-qty').value, 10);
       const lot = container.querySelector('#unl-lot').value.trim();
       const loc = container.querySelector('#unl-loc').value.trim() || 'Quarantine Area';
-      const operator = container.querySelector('#unl-operator').value.trim() || 'Operator';
       const reason = container.querySelector('#unl-reason').value.trim();
-      saveOperator(operator);
 
       if (!qty || qty <= 0) return showToast('Enter a positive whole quantity.', 'warn');
       if (!reason) return showToast('Reason & authorization explanation is required.', 'warn');
@@ -1765,7 +1935,6 @@
           condition: state.unlCondition,
           location: loc,
           reason,
-          operator,
         });
         showToast('Unlinked return placed into Quarantine and recorded in ledger.', 'warn');
         state.invSubTab = 'quarantine';
@@ -2265,13 +2434,14 @@
   // 6. AUDIT LEDGER / HISTORY SCREEN
   // =========================================================================
   async function renderHistory(main) {
+    const showLog = state.histTypeFilter === 'custody';
     main.innerHTML = `
       <div class="page-header">
         <div>
           <h1 class="page-title">Audit Movement Ledger</h1>
           <p class="page-subtitle">Immutable append-only chain-of-custody log with linked audit reversals</p>
         </div>
-        <button class="btn btn-outline" id="hist-export-btn">Export Movement CSV</button>
+        <button class="btn btn-outline" id="hist-export-btn">${showLog ? 'Export Sign-In CSV' : 'Export Movement CSV'}</button>
       </div>
 
       <div class="toolbar">
@@ -2285,6 +2455,7 @@
             ['waste_loss', 'Waste & Loss'],
             ['unlinked_return', 'Unlinked Returns'],
             ['correction_reversal', 'Reversals'],
+            ['custody', 'Sign-Ins & Edits'],
           ].map(([t, l]) => `<button class="pill ${state.histTypeFilter === t ? 'active' : ''}" data-hist-type="${t}">${l}</button>`).join('')}
         </div>
         <input type="text" class="input search-flex" style="max-width:300px" id="hist-search" placeholder="Filter medication, team, ID..." value="${esc(state.histSearch)}" />
@@ -2308,10 +2479,6 @@
             Original entries are never deleted. A linked <span class="mono">correction_reversal</span> event will be appended and stock balances updated atomically.
           </p>
           <div class="field">
-            <label class="label" for="rev-operator">Auditor / Operator</label>
-            <input type="text" class="input" id="rev-operator" value="${esc(state.operatorName)}" />
-          </div>
-          <div class="field">
             <label class="label" for="rev-reason">Clinical / Administrative Reason *</label>
             <textarea class="textarea" id="rev-reason" placeholder="e.g. Data entry error, duplicate scan, wrong lot selected..."></textarea>
           </div>
@@ -2324,17 +2491,14 @@
             cls: 'btn-danger',
             onClick: async (bodyEl) => {
               const reason = bodyEl.querySelector('#rev-reason').value.trim();
-              const operator = bodyEl.querySelector('#rev-operator').value.trim() || 'Clinical Auditor';
               if (!reason) {
                 showToast('A clinical or administrative reason is required for reversal.', 'warn');
                 return false;
               }
-              saveOperator(operator);
               try {
                 await api.ledger.reversal({
                   target_event_id: ev.event_id,
                   reason,
-                  operator,
                 });
                 showToast(`Linked reversal recorded for ${ev.event_id}.`, 'ok');
                 await loadEvents();
@@ -2349,7 +2513,20 @@
       });
     }
 
+    async function loadSignIns() {
+      const rows = (await api.member.log(state.histSearch)).slice(0, 300);
+      const actions = { sign_in: 'Signed in', sign_out: 'Signed out', auto_sign_out: 'Signed out (idle)', app_closed: 'Signed out (app closed)', code_added: 'Barcode added', code_edited: 'Barcode edited', code_deleted: 'Barcode deleted', stock_added: 'Stock added', stock_edited: 'Stock edited', stock_deleted: 'Stock deleted' };
+      const methods = { camera: 'ID scanned, this computer', phone: 'ID scanned, phone', phone_text: 'Printed name, phone', typed: 'Typed, ID not scanned' };
+      listEl.innerHTML = !rows.length ? '<div class="empty-state">No entries found.</div>' : rows.map((l) => `
+        <div class="card" style="margin-bottom:8px">
+          <div class="item-title">${esc(actions[l.action] || l.action)}: ${esc(`${l.member_rank || ''} ${l.member_name}`.trim())}${l.id_last4 ? ` (ID …${esc(l.id_last4)})` : ''}</div>
+          ${l.detail ? `<div class="item-sub">${esc(l.detail)}</div>` : ''}
+          <div class="item-sub">${esc(l.logged_at)} UTC · ${esc(methods[l.method] || l.method)}</div>
+        </div>`).join('');
+    }
+
     async function loadEvents() {
+      if (showLog) return loadSignIns();
       let events = await api.ledger.events({
         limit: 300,
         eventType: state.histTypeFilter || undefined,
@@ -2357,7 +2534,7 @@
       const q = state.histSearch.trim().toLowerCase();
       if (q) {
         events = events.filter((e) =>
-          [e.event_id, e.checkout_id, e.brand_name, e.generic_name, e.lot_number, e.person_or_team, e.reason, e.recorded_by]
+          [e.event_id, e.checkout_id, e.brand_name, e.generic_name, e.lot_number, e.person_or_team, e.reason, e.recorded_by, e.received_by]
             .some((f) => String(f || '').toLowerCase().includes(q))
         );
       }
@@ -2391,7 +2568,7 @@
                 ${ev.reason ? `<div class="item-sub" style="font-style:italic">Reason: ${esc(ev.reason)}</div>` : ''}
                 ${ev.notes ? `<div class="item-sub">Notes: ${esc(ev.notes)}</div>` : ''}
                 <div class="item-sub mono" style="margin-top:4px">
-                  By: ${esc(ev.recorded_by)} · Event: ${esc(ev.event_id)} · OpID: ${esc(ev.operation_id)}
+                  By: ${esc(ev.recorded_by)} · ${ev.received_by ? `Received by: ${esc(ev.received_by)} · ` : ''} Event: ${esc(ev.event_id)} · OpID: ${esc(ev.operation_id)}
                 </div>
               </div>
               <div class="qty-box">
@@ -2427,6 +2604,7 @@
       loadEvents();
     });
     main.querySelector('#hist-export-btn').addEventListener('click', () => {
+      if (showLog) return runCsvExport('custody');
       runCsvExport('history', { eventType: state.histTypeFilter || undefined });
     });
 
@@ -2502,12 +2680,19 @@
 
     inputEl.focus();
 
-    async function doLookup(rawCode) {
+    async function doLookup(rawCode, shown = rawCode) {
       const code = String(rawCode || '').trim();
       if (!code) {
         showToast('Enter or scan a barcode or NDC first.', 'warn');
         return;
       }
+      if (await api.member.isIdBarcode(code)) {
+        // Never show or look up what an ID barcode holds
+        inputEl.value = '';
+        statusEl.innerHTML = '<div class="banner banner-warn">This is an ID card, not a medication. To sign in, use the button in the top bar.</div>';
+        return;
+      }
+      inputEl.value = shown;
       lookupBtn.disabled = true;
       statusEl.innerHTML = `<div class="banner">Looking up <span class="mono"><strong>${esc(code)}</strong></span> against the FDA NDC directory (online, then offline)…</div>`;
       try {
@@ -2573,8 +2758,7 @@
 
     lookupBtn.addEventListener('click', () => doLookup(inputEl.value));
     state.applyScanToScreen = (scan) => {
-      inputEl.value = scan.ndc || scan.code;
-      return doLookup(scan.code);
+      return doLookup(scan.code, scan.ndc || scan.code);
     };
     inputEl.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
@@ -2613,7 +2797,10 @@
       }
       camStatusEl.textContent = 'Starting camera...';
       try {
-        const reader = new window.ZXingBrowser.BrowserMultiFormatReader();
+        // Every format except PDF417, which is on ID cards and not on medication
+        const { BrowserMultiFormatReader, BarcodeFormat } = window.ZXingBrowser;
+        const reader = new BrowserMultiFormatReader(new Map());
+        reader.possibleFormats = Object.values(BarcodeFormat).filter((f) => typeof f === 'number' && f !== BarcodeFormat.PDF_417);
         const devices = await window.ZXingBrowser.BrowserCodeReader.listVideoInputDevices();
         if (!devices || !devices.length) {
           camStatusEl.textContent = 'No camera detected on this Windows tablet/PC. Use the built-in barcode reader or manual NDC entry.';
@@ -2641,8 +2828,6 @@
           if (result && !scanLocked) {
             scanLocked = true;
             const decodedText = result.getText();
-            inputEl.value = decodedText;
-            showToast(`Scanned barcode: ${decodedText}`, 'ok');
             stopWebcam();
             doLookup(decodedText);
           }
@@ -2938,6 +3123,21 @@
     document.getElementById('btn-about-developer').addEventListener('click', openAboutDeveloperModal);
     document.getElementById('btn-sidebar-about').addEventListener('click', openAboutDeveloperModal);
 
+    document.getElementById('btn-member').addEventListener('click', openMemberMenu);
+    api.onMemberCard((person) => { if (onPhoneCard) onPhoneCard(person); });
+    api.onMemberChanged((member) => {
+      if (state.member && !member) showToast('Signed out. Scan an ID to sign in.', 'info');
+      setMember(member);
+    });
+    let lastTouch = 0;
+    for (const type of ['pointerdown', 'keydown']) {
+      window.addEventListener(type, () => {
+        if (Date.now() - lastTouch < 20000) return;
+        lastTouch = Date.now();
+        api.member.touch();
+      }, true);
+    }
+
     document.getElementById('btn-phone-scanner').addEventListener('click', openScannerModal);
     api.onMenuScanner(openScannerModal);
     refreshScannerDot();
@@ -2970,7 +3170,9 @@
       updateDbHeaderChip();
     } catch {}
 
+    setMember(await api.member.current());
     await navigate('dash');
+    if (!state.member) openSignIn();
   }
 
   init();

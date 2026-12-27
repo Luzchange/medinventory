@@ -171,6 +171,18 @@ const SCHEMA_SQL = `
   );
   CREATE INDEX IF NOT EXISTS idx_local_codes_val ON local_codes(code_value);
   CREATE INDEX IF NOT EXISTS idx_local_codes_med ON local_codes(medication_id);
+
+  -- Who signed in, and stock edits that have no ledger event. No ID images, barcodes or full ID numbers.
+  CREATE TABLE IF NOT EXISTS custody_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    action TEXT NOT NULL,
+    detail TEXT,
+    member_name TEXT NOT NULL,
+    member_rank TEXT,
+    id_last4 TEXT,
+    method TEXT NOT NULL,
+    logged_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
 `;
 
 // Opens a bundled read-only SQLite database (e.g. the offline FDA NDC Directory).
@@ -375,6 +387,11 @@ export async function createDesktopDb(dbFilePath = ':memory:') {
   await db.execAsync(SCHEMA_SQL);
   try {
     await db.execAsync("ALTER TABLE medications ADD COLUMN stock_unit TEXT NOT NULL DEFAULT 'tablets';");
+  } catch {
+    // Column already exists
+  }
+  try {
+    await db.execAsync('ALTER TABLE checkouts ADD COLUMN received_by TEXT;');
   } catch {
     // Column already exists
   }

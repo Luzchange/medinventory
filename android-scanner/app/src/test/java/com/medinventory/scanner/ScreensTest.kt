@@ -3,6 +3,7 @@ package com.medinventory.scanner
 import android.graphics.drawable.ColorDrawable
 import android.os.Looper
 import android.view.View
+import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -89,5 +90,28 @@ class ScreensTest {
             waitFor("connection") { screen.text(R.id.testResult).startsWith("Connected to MedInventory 1.2.0") }
             assertEquals("127.0.0.1" to port, prefs.host to prefs.port)
         }
+    }
+
+    @Test fun idCardModeSendsTheNameAndTurnsItselfOff() {
+        val card = IdRead(IdCard("CAC", "SMITH, JOHN H", "PVT", "3413"))
+        for (delivered in listOf(true, false)) withServer("""{"ok":true,"delivered":$delivered}""") { port ->
+            prefs.saveAddress("127.0.0.1", port)
+            val screen = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+            val mode = screen.findViewById<CompoundButton>(R.id.idSwitch)
+            screen.onId(card)
+            assertEquals("ignored while ID mode is off", screen.getString(R.string.aim), screen.text(R.id.resultTitle))
+            mode.isChecked = true
+            screen.onId(card)
+            waitFor("reply") { !screen.text(R.id.resultDetail).startsWith("Sending") }
+            assertEquals(if (delivered) "SMITH, JOHN H" else "MedInventory is not asking for an ID", screen.text(R.id.resultTitle))
+            assertEquals(!delivered, mode.isChecked)
+        }
+    }
+
+    @Test fun anIdSeenWhileScanningMedicationIsNotSent() = withServer("{}") { port ->
+        prefs.saveAddress("127.0.0.1", port)
+        val screen = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        screen.onCodes(listOf("1TOU3KKS0UG0CTLAAA"))
+        assertEquals("This is an ID card", screen.text(R.id.resultTitle))
     }
 }

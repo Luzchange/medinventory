@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isIdBarcode } from '../core/idcard.js';
 import { fileURLToPath } from 'node:url';
 import {
   createDesktopDb,
@@ -50,6 +51,7 @@ import {
   buildMovementHistoryCsv,
   buildOutstandingCheckoutsCsv,
   buildLocalCodesCsv,
+  buildCustodyLogCsv,
   writeCsvFile,
 } from './csv.mjs';
 
@@ -62,6 +64,13 @@ const APP_VERSION = (() => {
     return '0.0.0';
   }
 })();
+
+const ID_BARCODE_MESSAGE = 'This is an ID card, not a medication. Use Sign In to scan an ID.';
+
+// ID barcodes hold personal data, so they are never looked up, saved or sent to openFDA
+function refuseIdBarcode(...codes) {
+  if (codes.some(isIdBarcode)) throw new Error(ID_BARCODE_MESSAGE);
+}
 
 export async function createMedInventoryService(dbFilePath, options = {}) {
   const db = await createDesktopDb(dbFilePath);
@@ -105,7 +114,18 @@ export async function createMedInventoryService(dbFilePath, options = {}) {
       return listMedications(db, search);
     },
 
+    async getLocalCode({ id, code_value }) {
+      return id
+        ? db.getFirstAsync('SELECT * FROM local_codes WHERE id = ?', [Number(id)])
+        : db.getFirstAsync('SELECT * FROM local_codes WHERE code_value = ?', [String(code_value || '').trim()]);
+    },
+
+    async getMedication(id) {
+      return db.getFirstAsync('SELECT * FROM medications WHERE id = ?', [id]);
+    },
+
     async addMedication(payload) {
+      refuseIdBarcode(payload.barcode, payload.ndc);
       const id = await addMedication(db, payload);
       return { id };
     },
@@ -142,6 +162,7 @@ export async function createMedInventoryService(dbFilePath, options = {}) {
     },
 
     async saveLocalCode(payload) {
+      refuseIdBarcode(payload.code_value);
       return upsertLocalCode(db, payload);
     },
 
@@ -155,6 +176,7 @@ export async function createMedInventoryService(dbFilePath, options = {}) {
     async lookupBarcode(rawCode) {
       const code = String(rawCode || '').trim();
       if (!code) throw new Error('Please enter or scan a QR code, barcode, or NDC.');
+      refuseIdBarcode(code);
 
       // 1. Check locally developed QR / barcode registry FIRST (100% offline & instant)
       const localCode = await findLocalCode(db, code);
@@ -302,6 +324,7 @@ export async function createMedInventoryService(dbFilePath, options = {}) {
 
     // Read-only: match a code sent by the Android scanner to stock on hand
     async resolveScan(payload) {
+      refuseIdBarcode(payload && payload.code, payload && payload.ndc);
       return resolveScan(db, payload, { getFdaDb });
     },
 
@@ -324,7 +347,10 @@ export async function createMedInventoryService(dbFilePath, options = {}) {
     },
 
     async listEvents(options = {}) {
-      return listInventoryEvents(db, options);
+      const events = await listInventoryEvents(db, options);
+      const rows = await db.getAllAsync("SELECT checkout_id, received_by FROM checkouts WHERE received_by <> ''");
+      const receivers = new Map(rows.map((c) => [c.checkout_id, c.received_by]));
+      return events.map((e) => ({ ...e, received_by: (e.event_type === 'checkout' && receivers.get(e.checkout_id)) || '' }));
     },
 
     async listQuarantine(search = '') {
@@ -341,6 +367,7 @@ export async function createMedInventoryService(dbFilePath, options = {}) {
       if (type === 'outstanding') return buildOutstandingCheckoutsCsv(db);
       if (type === 'history') return buildMovementHistoryCsv(db, filters);
       if (type === 'local_codes') return buildLocalCodesCsv(db);
+      if (type === 'custody') return buildCustodyLogCsv(db);
       throw new Error(`Unknown export report type: ${type}`);
     },
 
