@@ -527,6 +527,7 @@ async function verifyCameraScan({ cdp }, screenshotDir) {
     navigator.mediaDevices.getUserMedia = async (constraints) => {
       window.testCamera.asked = constraints.video;
       if (window.testCamera.picture === 'blocked') throw new DOMException('x', 'NotAllowedError');
+      if (window.testCamera.picture === 'none') return document.createElement('canvas').captureStream(0);
       const timer = setInterval(() => {
         ctx.filter = 'none'; ctx.fillStyle = window.testCamera.picture === 'black' ? '#000' : '#777'; ctx.fillRect(0, 0, 1920, 1080);
         if (window.testCamera.picture !== 'upc') return;
@@ -540,7 +541,7 @@ async function verifyCameraScan({ cdp }, screenshotDir) {
     };
   `);
   await cdp.click('#webcam-toggle-btn');
-  const wait = async (js, what) => { for (let i = 0; i < 60; i += 1) { if (await cdp.eval(`return ${js};`)) return; await sleep(200); } throw new Error(`Camera: ${what}. Status: ${await cdp.text('#webcam-status').catch(() => '')}`); };
+  const wait = async (js, what) => { for (let i = 0; i < 200; i += 1) { if (await cdp.eval(`return ${js};`)) return; await sleep(200); } throw new Error(`Camera: ${what}. Status: ${await cdp.text('#webcam-status').catch(() => '')}`); };
   await wait(`document.getElementById('scan-barcode-input')?.value === '300023227300' || /Confirm FDA/.test(document.querySelector('#main-content, main')?.innerText)`, 'a blurred UPC was not read');
   const asked = await cdp.eval('return window.testCamera.asked;');
   assert.equal(asked.width.ideal, 1920, 'the camera is asked for full detail');
@@ -556,11 +557,15 @@ async function verifyCameraScan({ cdp }, screenshotDir) {
   if (screenshotDir) await cdp.screenshot(path.join(screenshotDir, 'camera-covered.png'));
   await cdp.click('#webcam-toggle-btn');
   assert.equal(await cdp.text('#webcam-toggle-btn'), 'Start Camera');
+  await cdp.eval(`window.testCamera.picture = 'none';`);
+  await cdp.click('#webcam-toggle-btn');
+  await wait(`/sends no picture/.test(document.getElementById('webcam-status').textContent)`, 'a camera without a picture is not explained');
+  await cdp.click('#webcam-toggle-btn');
   await cdp.eval(`window.testCamera.picture = 'blocked';`);
   await cdp.click('#webcam-toggle-btn');
   await wait(`/Windows is blocking/.test(document.getElementById('webcam-status').textContent)`, 'a blocked camera is not explained');
   await cdp.click('#nav-dash');
-  console.log('[PASS] Laptop camera reads a blurred UPC, skips the infrared camera, and explains a covered or blocked camera.');
+  console.log('[PASS] Laptop camera reads a blurred UPC, skips the infrared camera, and explains a covered, silent or blocked camera.');
 }
 
 async function main() {

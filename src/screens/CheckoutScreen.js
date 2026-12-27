@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { localDate } from '../time';
 import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
 import { getDb, listMedications } from '../db';
 import { processCheckout, generateId, RECEIVING_TEAMS } from '../ledger';
@@ -185,7 +186,7 @@ export default function CheckoutScreen({ onCompleted, onCancel }) {
           <Text style={s.label}>Expected Return Date (Optional, YYYY-MM-DD)</Text>
           <TextInput
             style={s.input}
-            placeholder={new Date(Date.now() + 86400000).toISOString().slice(0, 10)}
+            placeholder={localDate(Date.now() + 86400000)}
             value={expectedReturnDate}
             onChangeText={setExpectedReturnDate}
           />

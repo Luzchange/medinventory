@@ -12,7 +12,7 @@ fs.mkdirSync(coreDir, { recursive: true });
 fs.mkdirSync(vendorDir, { recursive: true });
 
 // Keep desktop core logic 100% synced with the shared Expo source files
-const coreFiles = ['ledger.js', 'ndc.js', 'idcard.js', 'theme.js', 'fdaDbInfo.js'];
+const coreFiles = ['ledger.js', 'ndc.js', 'idcard.js', 'theme.js', 'time.js', 'fdaDbInfo.js'];
 for (const file of coreFiles) {
   const from = path.join(srcRoot, file);
   const to = path.join(coreDir, file);

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { listMedications, listLocalCodes } from './db.mjs';
 import { getFinishedCount, lastCounts } from './count.mjs';
 import { listOutstandingCheckouts, listInventoryEvents } from '../core/ledger.js';
+import { localDate, toLocalTime } from '../core/time.js';
 
 export const esc = (v) => {
   let s = v == null ? '' : String(v);
@@ -47,10 +48,15 @@ export const LOCAL_CODES_COLUMNS = [
   'expiry_date', 'location', 'notes', 'created_at', 'updated_at',
 ];
 
+// Stored in UTC, written to reports in East Africa Time
+const TIME_COLUMNS = new Set([
+  'updated_at', 'created_at', 'last_counted_at', 'counted_at', 'started_at', 'finished_at', 'event_timestamp', 'issued_at', 'logged_at',
+]);
+
 export function buildCsv(columns, rows) {
   return [
     columns.join(','),
-    ...rows.map((r) => columns.map((col) => esc(r[col])).join(',')),
+    ...rows.map((r) => columns.map((col) => esc(TIME_COLUMNS.has(col) ? toLocalTime(r[col]) : r[col])).join(',')),
   ].join('\r\n');
 }
 
@@ -93,7 +99,7 @@ export async function buildInventoryBalancesCsv(db) {
     last_counted_at: counted(m).counted_at,
   }));
 
-  const stamp = new Date().toISOString().slice(0, 10);
+  const stamp = localDate();
   return {
     defaultFilename: `inventory-balances-${stamp}.csv`,
     rowCount: rows.length,
@@ -130,7 +136,7 @@ export async function buildInventoryCountCsv(db, { countId } = {}) {
     finished_at: count.finished_at,
   }));
   return {
-    defaultFilename: `inventory-count-${count.id}-${count.finished_at.slice(0, 10)}.csv`,
+    defaultFilename: `inventory-count-${count.id}-${toLocalTime(count.finished_at).slice(0, 10)}.csv`,
     rowCount: rows.length,
     content: '\uFEFF' + buildCsv(COUNT_COLUMNS, rows),
   };
@@ -170,7 +176,7 @@ export async function buildMovementHistoryCsv(db, filters = {}) {
     received_by: (e.event_type === 'checkout' && (coMap[e.checkout_id] || {}).received_by) || '',
   }));
 
-  const stamp = new Date().toISOString().slice(0, 10);
+  const stamp = localDate();
   return {
     defaultFilename: `medication-movement-history-${stamp}.csv`,
     rowCount: rows.length,
@@ -204,7 +210,7 @@ export async function buildOutstandingCheckoutsCsv(db) {
     overdue: o.is_overdue ? 'YES' : 'NO',
   }));
 
-  const stamp = new Date().toISOString().slice(0, 10);
+  const stamp = localDate();
   return {
     defaultFilename: `outstanding-checkouts-${stamp}.csv`,
     rowCount: rows.length,
@@ -238,7 +244,7 @@ export async function buildLocalCodesCsv(db) {
     updated_at: r.updated_at,
   }));
 
-  const stamp = new Date().toISOString().slice(0, 10);
+  const stamp = localDate();
   return {
     defaultFilename: `local-qr-barcodes-${stamp}.csv`,
     rowCount: rows.length,
@@ -252,7 +258,7 @@ export async function buildCustodyLogCsv(db) {
   const rows = await db.getAllAsync('SELECT * FROM custody_log ORDER BY id DESC');
   if (!rows.length) throw new Error('Nobody has signed in yet.');
   return {
-    defaultFilename: `id-sign-in-log-${new Date().toISOString().slice(0, 10)}.csv`,
+    defaultFilename: `id-sign-in-log-${localDate()}.csv`,
     rowCount: rows.length,
     content: '\uFEFF' + buildCsv(CUSTODY_COLUMNS, rows),
   };

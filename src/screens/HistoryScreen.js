@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, Alert, A
 import { getDb } from '../db';
 import { listInventoryEvents, processReversal, generateId } from '../ledger';
 import { exportMovementHistoryCsv } from '../csv';
+import { toLocalTime } from '../time';
 import { c } from '../theme';
 
 export default function HistoryScreen({ refreshKey }) {
@@ -117,7 +118,7 @@ export default function HistoryScreen({ refreshKey }) {
                   <View style={[s.badge, { backgroundColor: badge.bg }]}>
                     <Text style={[s.badgeT, { color: badge.color }]}>{badge.label}</Text>
                   </View>
-                  <Text style={s.time}>{item.event_timestamp}</Text>
+                  <Text style={s.time}>{toLocalTime(item.event_timestamp)}</Text>
                 </View>
 
                 <View style={s.midRow}>

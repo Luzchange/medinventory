@@ -2,6 +2,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { getDb, listMedications } from './db';
 import { listOutstandingCheckouts, listInventoryEvents } from './ledger';
+import { localDate, toLocalTime } from './time';
 
 const esc = (v) => {
   let s = v == null ? '' : String(v);
@@ -36,10 +37,13 @@ const OUTSTANDING_COLUMNS = [
   'person_or_team', 'destination', 'issued_at', 'expected_return_date', 'status', 'overdue'
 ];
 
+// Stored in UTC, written to reports in East Africa Time
+const TIME_COLUMNS = new Set(['updated_at', 'event_timestamp', 'issued_at']);
+
 function buildCsv(columns, rows) {
   return [
     columns.join(','),
-    ...rows.map(r => columns.map(c => esc(r[c])).join(','))
+    ...rows.map(r => columns.map(c => esc(TIME_COLUMNS.has(c) ? toLocalTime(r[c]) : r[c])).join(','))
   ].join('\r\n');
 }
 
@@ -75,7 +79,7 @@ export async function exportInventoryBalancesCsv() {
     updated_at: m.updated_at,
   }));
 
-  const stamp = new Date().toISOString().slice(0, 10);
+  const stamp = localDate();
   const uri = `${FileSystem.cacheDirectory}inventory-balances-${stamp}.csv`;
   await FileSystem.writeAsStringAsync(uri, '\uFEFF' + buildCsv(BALANCES_COLUMNS, rows), { encoding: FileSystem.EncodingType.UTF8 });
   await shareFile(uri, 'Export Inventory Balances');
@@ -115,7 +119,7 @@ export async function exportMovementHistoryCsv(filters = {}) {
     notes: e.notes || '',
   }));
 
-  const stamp = new Date().toISOString().slice(0, 10);
+  const stamp = localDate();
   const uri = `${FileSystem.cacheDirectory}medication-movement-history-${stamp}.csv`;
   await FileSystem.writeAsStringAsync(uri, '\uFEFF' + buildCsv(MOVEMENT_COLUMNS, rows), { encoding: FileSystem.EncodingType.UTF8 });
   await shareFile(uri, 'Export Movement History');
@@ -149,7 +153,7 @@ export async function exportOutstandingCheckoutsCsv() {
     overdue: o.is_overdue ? 'YES' : 'NO',
   }));
 
-  const stamp = new Date().toISOString().slice(0, 10);
+  const stamp = localDate();
   const uri = `${FileSystem.cacheDirectory}outstanding-checkouts-${stamp}.csv`;
   await FileSystem.writeAsStringAsync(uri, '\uFEFF' + buildCsv(OUTSTANDING_COLUMNS, rows), { encoding: FileSystem.EncodingType.UTF8 });
   await shareFile(uri, 'Export Outstanding Checkouts');

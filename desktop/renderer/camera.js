@@ -103,13 +103,13 @@
       let darkSince = 0;
       let status = '';
       const say = (s) => { if (s !== status) { status = s; onStatus(s); } };
-      say('Camera on. Hold the barcode inside the blue frame.');
       for (let turn = 0; !stopped; turn += 1) {
         if (video.readyState < 2 || !video.videoWidth) {
           if (Date.now() - began > 6000) say('The camera is on but sends no picture. Close other apps that use it, then try again.');
           await sleep(100);
           continue;
         }
+        if (!status) say('Camera on. Hold the barcode inside the blue frame.');
         const view = turn % VIEWS.length;
         const image = VIEWS[view](video);
         if (view === 0) darkSince = isBlack(image) ? darkSince || Date.now() : 0;
@@ -143,9 +143,10 @@
           track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
         }
         video.srcObject = stream;
-        await video.play();
-        if (stopped) return null;
+        // Not awaited: it never settles when a camera turns on but sends no picture, which readLoop explains
+        video.play().catch(() => {});
         const cameras = await listCameras();
+        if (stopped) return null;
         readLoop().catch((err) => { if (!stopped) onStatus(`The barcode reader stopped: ${err.message || err}`); });
         return { cameras, deviceId: track.getSettings().deviceId };
       } catch (err) {

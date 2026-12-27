@@ -50,12 +50,19 @@
       .replace(/'/g, '&#39;');
   }
 
+  // Same as src/time.js: records are stored in UTC and shown in East Africa Time (UTC+3)
+  const EAT_MS = 3 * 3600000;
+  function toLocalTime(utc) {
+    const ms = Date.parse(`${String(utc || '').replace(' ', 'T')}Z`);
+    return Number.isNaN(ms) ? utc : `${new Date(ms + EAT_MS).toISOString().slice(0, 19).replace('T', ' ')} EAT`;
+  }
+
   function todayIso() {
-    return new Date().toISOString().slice(0, 10);
+    return new Date(Date.now() + EAT_MS).toISOString().slice(0, 10);
   }
 
   function tomorrowIso() {
-    return new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    return new Date(Date.now() + EAT_MS + 86400000).toISOString().slice(0, 10);
   }
 
   function expiryStatus(d) {
@@ -2126,7 +2133,7 @@
               </div>
               <div class="item-sub">
                 Lot: ${esc(item.lot_number || 'N/A')} · Source Loc: ${esc(item.source_location || 'N/A')} ·
-                Issued At: ${esc(item.created_at)}
+                Issued At: ${esc(toLocalTime(item.created_at))}
                 ${item.expected_return_date ? ` · Expected Return: <strong class="${item.is_overdue ? 'text-danger' : ''}">${esc(item.expected_return_date)}</strong>` : ''}
               </div>
               <div class="tally-row">
@@ -2344,8 +2351,6 @@
     }
 
     // ---- Inventory count ----
-    const localTime = (utc) => new Date(`${utc.replace(' ', 'T')}Z`).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
-
     async function saveCount(count, med, counted, extra = {}) {
       try {
         const res = await api.counts.save({ count_id: count.id, medication_id: med.id, expected: med.quantity, counted, ...extra });
@@ -2392,7 +2397,7 @@
           ? '<div class="empty-state">No inventory counts yet. A count records who checked each medication, when, and whether it matched.</div>'
           : finished.map((c) => `
             <div class="card count-done">
-              <div><div class="item-title">Count ${c.id}: ${esc(localTime(c.finished_at))}</div>
+              <div><div class="item-title">Count ${c.id}: ${esc(toLocalTime(c.finished_at))}</div>
                 <div class="item-sub">Started by ${esc(c.started_by)}, finished by ${esc(c.finished_by)}</div>
                 <div class="item-sub">${c.counted} counted · ${c.differences} ${c.differences === 1 ? 'difference' : 'differences'} · ${c.not_counted} not counted</div></div>
               <div class="btn-row"><button class="btn btn-outline btn-sm" data-count-export="${c.id}">Export CSV</button><button class="btn btn-outline btn-sm" data-count-email="${c.id}">Email</button></div>
@@ -2422,7 +2427,7 @@
 
       const ordered = [...rows.filter((m) => !lines.has(m.id)), ...rows.filter((m) => lines.has(m.id))];
       listEl.innerHTML = `
-        <div class="count-progress" id="count-progress"><strong>${open.lines.length} counted, ${left} left</strong>${differ ? `, ${differ} ${differ === 1 ? 'difference' : 'differences'}` : ''}. Started ${esc(localTime(open.started_at))} by ${esc(open.started_by)}.
+        <div class="count-progress" id="count-progress"><strong>${open.lines.length} counted, ${left} left</strong>${differ ? `, ${differ} ${differ === 1 ? 'difference' : 'differences'}` : ''}. Started ${esc(toLocalTime(open.started_at))} by ${esc(open.started_by)}.
           <div class="item-sub">Scan or find each medication, count what is on the shelf, and save. Leave out quarantined stock.</div></div>
         ${!ordered.length ? '<div class="empty-state">No medication matches this search.</div>' : `
         <div class="card" style="padding:0; overflow:hidden"><table class="data-table count-table">
@@ -2435,7 +2440,7 @@
               <td data-label="Lot &amp; Location"><div>Lot: ${esc(m.lot_number || 'N/A')}</div><div class="item-sub">${esc(m.location || 'No location')}</div></td>
               <td data-label="On Record" style="text-align:right">${m.quantity} ${esc(m.stock_unit)}</td>
               <td data-label="Counted">${l
-                ? `<div><span class="badge ${l.result === 'Matches' ? 'badge-ok' : 'badge-danger'}">${l.counted} · ${esc(l.result)}</span> <button class="btn btn-ghost btn-sm" data-recount>Count Again</button></div><div class="item-sub">${l.result === 'Matches' ? '' : `Record said ${l.expected}${l.corrected ? ', stock changed' : ', stock not changed'}. `}${esc(l.counted_by)}, ${esc(localTime(l.counted_at))}</div>`
+                ? `<div><span class="badge ${l.result === 'Matches' ? 'badge-ok' : 'badge-danger'}">${l.counted} · ${esc(l.result)}</span> <button class="btn btn-ghost btn-sm" data-recount>Count Again</button></div><div class="item-sub">${l.result === 'Matches' ? '' : `Record said ${l.expected}${l.corrected ? ', stock changed' : ', stock not changed'}. `}${esc(l.counted_by)}, ${esc(toLocalTime(l.counted_at))}</div>`
                 : countInput(name)}</td>
             </tr>`;
           }).join('')}</tbody></table></div>`}`;
@@ -2578,7 +2583,7 @@
                       </td>
                       <td data-label="Received">
                         <div>${esc(q.received_by)}</div>
-                        <div class="item-sub">${esc(q.created_at)}</div>
+                        <div class="item-sub">${esc(toLocalTime(q.created_at))}</div>
                       </td>
                     </tr>
                   `).join('')}
@@ -2786,7 +2791,7 @@
         <div class="card" style="margin-bottom:8px">
           <div class="item-title">${esc(actions[l.action] || l.action)}: ${esc(`${l.member_rank || ''} ${l.member_name}`.trim())}${l.id_last4 ? ` (ID …${esc(l.id_last4)})` : ''}</div>
           ${l.detail ? `<div class="item-sub">${esc(l.detail)}</div>` : ''}
-          <div class="item-sub">${esc(l.logged_at)} UTC · ${esc(methods[l.method] || l.method)}</div>
+          <div class="item-sub">${esc(toLocalTime(l.logged_at))} · ${esc(methods[l.method] || l.method)}</div>
         </div>`).join('');
     }
 
@@ -2820,7 +2825,7 @@
                 ${isReversed ? `<span class="badge badge-danger">REVERSED</span>` : ''}
                 ${ev.checkout_id ? `<span class="mono text-mute">${esc(ev.checkout_id)}</span>` : ''}
               </div>
-              <span class="item-sub">${esc(ev.event_timestamp)}</span>
+              <span class="item-sub">${esc(toLocalTime(ev.event_timestamp))}</span>
             </div>
             <div class="card-flex-row">
               <div style="flex:1; min-width:0">
