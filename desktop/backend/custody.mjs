@@ -24,8 +24,8 @@ export function createCustody({ getDb, now = Date.now, onChange = () => {} }) {
   let waiting = false; // an ID dialog is open, so a phone may send a card
   let card = null; // last card read for that dialog
 
-  async function log(action, detail = '', who = member) {
-    await getDb().runAsync(
+  async function log(action, detail = '', who = member, db = getDb()) {
+    await db.runAsync(
       'INSERT INTO custody_log (action, detail, member_name, member_rank, id_last4, method) VALUES (?, ?, ?, ?, ?, ?)',
       [action, detail, who.name, who.rank, who.id_last4, who.method]
     );
@@ -112,7 +112,8 @@ export function createCustody({ getDb, now = Date.now, onChange = () => {} }) {
     },
 
     // Stock and saved-barcode edits have no ledger event, so they are recorded here
-    async recordEdit(action, detail) { await log(action, detail); },
+    // Pass the transaction when the change and its entry must be saved together.
+    async recordEdit(action, detail, tx) { await log(action, detail, member, tx); },
 
     list: (search = '') => {
       const q = `%${String(search).trim()}%`;

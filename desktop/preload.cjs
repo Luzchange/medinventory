@@ -26,6 +26,10 @@ contextBridge.exposeInMainWorld('medInventory', {
     findByBarcode: (code) => invoke('meds:findByBarcode', code),
     lookupBarcode: (rawCode) => invoke('meds:lookupBarcode', rawCode),
   },
+  stockImport: {
+    open: () => invoke('import:open'),
+    apply: (payload) => invoke('import:apply', payload),
+  },
   codes: {
     list: (search = '') => invoke('codes:list', search),
     find: (codeValue) => invoke('codes:find', codeValue),
