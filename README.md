@@ -2,12 +2,12 @@
 
 Features: Expo Camera barcode scanning, openFDA NDC lookup, local SQLite inventory (expo-sqlite), CSV export via the Android share sheet.
 
-## Download (v1.3.1)
+## Download (v1.5.0)
 
-- **Windows 10/11:** [MedInventory-1.3.1-Windows-Setup.exe](https://github.com/Luzchange/medinventory/releases/download/v1.3.1/MedInventory-1.3.1-Windows-Setup.exe) (104 MB)
-- **Android phone scanner:** [MedInventory-Scanner-1.1.1.apk](https://github.com/Luzchange/medinventory/releases/download/v1.3.1/MedInventory-Scanner-1.1.1.apk) (35 MB)
+- **Windows 10/11:** [MedInventory-1.5.0-Windows-Setup.exe](https://github.com/Luzchange/medinventory/releases/download/v1.5.0/MedInventory-1.5.0-Windows-Setup.exe) (104 MB)
+- **Android phone scanner:** [MedInventory-Scanner-1.1.2.apk](https://github.com/Luzchange/medinventory/releases/download/v1.5.0/MedInventory-Scanner-1.1.2.apk) (35 MB)
 
-Install steps are under [Phone Barcode Scanner](#phone-barcode-scanner-android). Read the [release notes](https://github.com/Luzchange/medinventory/releases/tag/v1.3.1) first: they cover what is new, what has not been tested, and the approval needed before scanning military IDs.
+Install steps are under [Phone Barcode Scanner](#phone-barcode-scanner-android). Read the [release notes](https://github.com/Luzchange/medinventory/releases/tag/v1.5.0) first: they cover what is new, what has not been tested, and the approval needed before scanning military IDs.
 
 ## Offline FDA NDC Database (v1.1.0)
 Both the Android and Windows apps bundle a read-only copy of the FDA **National Drug Code Directory** (`assets/fda_ndc.db`, ~37 MB, ~139k products / ~257k package NDCs). Scan lookup order:
@@ -102,7 +102,7 @@ Checking out, returning, reconciling, and editing stock or saved barcodes need a
 1. Open MedInventory. The **Sign In with ID** window opens; later, use **Sign In** or your name in the top bar.
 2. Scan the ID, one of two ways:
    - **Laptop camera:** hold the wide barcode flat and close to the camera. It is on the front of a CAC, and on the back of dependent and retiree IDs and driver's licenses.
-   - **Phone:** in MedInventory Scanner 1.1.1, turn on **ID Card** and point it at the card. If it finds no barcode, it reads the printed name on the front.
+   - **Phone:** in MedInventory Scanner 1.1.1 or later, turn on **ID Card** and point it at the card. If it finds no barcode, it reads the printed name on the front.
 3. Check the name and tap **Sign In**.
 
 If a card will not scan, type the name. The Ledger then marks it `typed, ID not scanned`. A name the phone read from the printed text is marked `printed name, barcode not read`.
@@ -123,9 +123,9 @@ Medication scanning ignores ID barcodes: they are not shown, looked up or saved.
 
 ### 1. Install MedInventory on the Windows laptop
 
-Skip this if MedInventory 1.3.1 is already on the computer you will scan to. The steps are the same on a Windows tablet.
+Skip this if MedInventory 1.5.0 is already on the computer you will scan to. The steps are the same on a Windows tablet.
 
-1. Download [MedInventory-1.3.1-Windows-Setup.exe](https://github.com/Luzchange/medinventory/releases/download/v1.3.1/MedInventory-1.3.1-Windows-Setup.exe) on the laptop, or copy it over, and open it. It needs Windows 10 or 11.
+1. Download [MedInventory-1.5.0-Windows-Setup.exe](https://github.com/Luzchange/medinventory/releases/download/v1.5.0/MedInventory-1.5.0-Windows-Setup.exe) on the laptop, or copy it over, and open it. It needs Windows 10 or 11.
 2. The installer is not code-signed, so Windows may show "Windows protected your PC". Choose **More info → Run anyway**. On a managed work laptop, IT may need to approve it.
 3. Follow the installer, then open **MedInventory** from the desktop or Start menu.
 
@@ -140,7 +140,7 @@ The phone sends scans to one computer at a time. To switch, repeat step 3 below 
 
 ### 2. Install the APK on the phone
 
-1. Download [MedInventory-Scanner-1.1.1.apk](https://github.com/Luzchange/medinventory/releases/download/v1.3.1/MedInventory-Scanner-1.1.1.apk) on the phone, or copy it over by USB, email or shared drive.
+1. Download [MedInventory-Scanner-1.1.2.apk](https://github.com/Luzchange/medinventory/releases/download/v1.5.0/MedInventory-Scanner-1.1.2.apk) on the phone, or copy it over by USB, email or shared drive.
 2. Open it. If Android asks, allow installs from that app under **Install unknown apps**.
 3. Open **MedInventory Scanner** and allow the camera.
 
