@@ -2,12 +2,12 @@
 
 Features: Expo Camera barcode scanning, openFDA NDC lookup, local SQLite inventory (expo-sqlite), CSV export via the Android share sheet.
 
-## Download (v1.6.0)
+## Download (v1.7.0)
 
-- **Windows 10/11:** [MedInventory-1.6.0-Windows-Setup.exe](https://github.com/Luzchange/medinventory/releases/download/v1.6.0/MedInventory-1.6.0-Windows-Setup.exe) (105 MB)
-- **Android phone scanner:** [MedInventory-Scanner-1.1.2.apk](https://github.com/Luzchange/medinventory/releases/download/v1.6.0/MedInventory-Scanner-1.1.2.apk) (35 MB)
+- **Windows 10/11:** [MedInventory-1.7.0-Windows-Setup.exe](https://github.com/Luzchange/medinventory/releases/download/v1.7.0/MedInventory-1.7.0-Windows-Setup.exe) (105 MB)
+- **Android phone scanner:** [MedInventory-Scanner-1.1.2.apk](https://github.com/Luzchange/medinventory/releases/download/v1.7.0/MedInventory-Scanner-1.1.2.apk) (35 MB)
 
-Install steps are under [Phone Barcode Scanner](#phone-barcode-scanner-android). Read the [release notes](https://github.com/Luzchange/medinventory/releases/tag/v1.6.0) first: they cover what is new, what has not been tested, and the approval needed before scanning military IDs.
+Install steps are under [Phone Barcode Scanner](#phone-barcode-scanner-android). Read the [release notes](https://github.com/Luzchange/medinventory/releases/tag/v1.7.0) first: they cover what is new, what has not been tested, and the approval needed before scanning military IDs.
 
 ## Offline FDA NDC Database (v1.1.0)
 Both the Android and Windows apps bundle a read-only copy of the FDA **National Drug Code Directory** (`assets/fda_ndc.db`, ~37 MB, ~139k products / ~257k package NDCs). Scan lookup order:
@@ -40,8 +40,8 @@ A standalone Windows desktop app lives in `desktop/` and shares the authoritativ
     npm run build:win
 
 Outputs:
-- `desktop/dist/MedInventory-1.6.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
-- `desktop/dist/MedInventory-1.6.0-Windows-Portable.exe` (single-file zero-install portable executable)
+- `desktop/dist/MedInventory-1.7.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
+- `desktop/dist/MedInventory-1.7.0-Windows-Portable.exe` (single-file zero-install portable executable)
 - `desktop/dist/win-unpacked/MedInventory.exe` (unpacked fast-launch executable)
 
 Data is stored strictly locally on the device in `%LOCALAPPDATA%\MedInventory\medinventory.db` by default (never roaming profiles), and can be changed anytime inside the app via the header storage chip, **About → Change Storage Folder…**, or **File → Change Local Storage Folder…** (or `--db-path=<path>`). Run verification tests with `npm test` and `node tests/test_exe_e2e.mjs dist/win-unpacked/MedInventory.exe`.
@@ -95,6 +95,14 @@ From version 1.6.0, times in reports and on screen are in East Africa Time and m
 
 Version 1.5.0 adds two tables and changes no existing records.
 
+## Feedback for the Developer (v1.7.0)
+
+Open **Feedback** (Alt+8) to ask for a feature or report a problem. Sign in, choose the type and the part of the app, describe it and tap **Save Feedback**. Do not include patient information.
+
+The list stays on that computer; nothing is sent automatically. **Email to Developer** uses the same steps as the reports: enter the developer's address, open the Gmail draft, attach the file and send. That address is remembered separately from the one for stock reports. **Export CSV** saves the same list, with who wrote each entry, when, and the app version.
+
+Version 1.7.0 adds one table and changes no existing records.
+
 ## Scanning with a Laptop Camera (v1.6.0)
 
 On **Scan**, tap **Start Camera**. Laptop cameras cannot focus up close, so:
@@ -135,9 +143,9 @@ Medication scanning ignores ID barcodes: they are not shown, looked up or saved.
 
 ### 1. Install MedInventory on the Windows laptop
 
-Skip this if MedInventory 1.6.0 is already on the computer you will scan to. The steps are the same on a Windows tablet.
+Skip this if MedInventory 1.7.0 is already on the computer you will scan to. The steps are the same on a Windows tablet.
 
-1. Download [MedInventory-1.6.0-Windows-Setup.exe](https://github.com/Luzchange/medinventory/releases/download/v1.6.0/MedInventory-1.6.0-Windows-Setup.exe) on the laptop, or copy it over, and open it. It needs Windows 10 or 11.
+1. Download [MedInventory-1.7.0-Windows-Setup.exe](https://github.com/Luzchange/medinventory/releases/download/v1.7.0/MedInventory-1.7.0-Windows-Setup.exe) on the laptop, or copy it over, and open it. It needs Windows 10 or 11.
 2. The installer is not code-signed, so Windows may show "Windows protected your PC". Choose **More info → Run anyway**. On a managed work laptop, IT may need to approve it.
 3. Follow the installer, then open **MedInventory** from the desktop or Start menu.
 
@@ -152,7 +160,7 @@ The phone sends scans to one computer at a time. To switch, repeat step 3 below 
 
 ### 2. Install the APK on the phone
 
-1. Download [MedInventory-Scanner-1.1.2.apk](https://github.com/Luzchange/medinventory/releases/download/v1.6.0/MedInventory-Scanner-1.1.2.apk) on the phone, or copy it over by USB, email or shared drive.
+1. Download [MedInventory-Scanner-1.1.2.apk](https://github.com/Luzchange/medinventory/releases/download/v1.7.0/MedInventory-Scanner-1.1.2.apk) on the phone, or copy it over by USB, email or shared drive.
 2. Open it. If Android asks, allow installs from that app under **Install unknown apps**.
 3. Open **MedInventory Scanner** and allow the camera.
 

@@ -37,6 +37,11 @@ contextBridge.exposeInMainWorld('medInventory', {
     save: (payload) => invoke('count:save', payload),
     finish: (id) => invoke('count:finish', id),
   },
+  feedback: {
+    list: () => invoke('feedback:list'),
+    add: (payload) => invoke('feedback:add', payload),
+    delete: (id) => invoke('feedback:delete', id),
+  },
   email: {
     prepare: (type, filters = {}) => invoke('email:prepare', type, filters),
     openDraft: (options = {}) => invoke('email:openDraft', options),

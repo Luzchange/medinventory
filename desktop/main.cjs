@@ -362,15 +362,18 @@ const asCounter = (fn) => wrapIpc(async (payload) => {
   return fn(payload, { by, method: custody.current().method, log: (tx, action, detail) => custody.recordEdit(action, detail, tx) });
 });
 
-const EMAIL_REPORTS = { balances: 'stock report', count: 'inventory count report' };
+const EMAIL_REPORTS = { balances: 'stock report', count: 'inventory count report', feedback: 'feedback list' };
 let emailReport = null; // the report saved last
 const getEmailConfigPath = () => path.join(getDefaultLocalDataDir(), 'email-config.json');
 
-function readEmailTo() {
+// Feedback goes to the developer and reports to the unit, so each address is remembered separately
+const addressKey = (type) => (type === 'feedback' ? 'feedbackTo' : 'to');
+
+function readEmailConfig() {
   try {
-    return String(JSON.parse(fs.readFileSync(getEmailConfigPath(), 'utf8')).to || '');
+    return JSON.parse(fs.readFileSync(getEmailConfigPath(), 'utf8')) || {};
   } catch {
-    return '';
+    return {};
   }
 }
 
@@ -386,7 +389,7 @@ function parseEmailTo(raw) {
 // The link stays in the browser history, so it holds no staff names or medications.
 async function handleEmailPrepare(type, filters) {
   await custody.requireLabel();
-  if (!EMAIL_REPORTS[type]) throw new Error('Only the stock and inventory count reports can be emailed.');
+  if (!EMAIL_REPORTS[type]) throw new Error('Only the stock, inventory count and feedback reports can be emailed.');
   const report = await service.buildCsvReport(type, filters || {});
   const dir = process.env.MEDINVENTORY_REPORT_DIR || path.join(app.getPath('documents'), 'MedInventory Reports');
   const base = report.defaultFilename.replace(/\.csv$/, '');
@@ -395,17 +398,17 @@ async function handleEmailPrepare(type, filters) {
   const saved = service.writeCsvFile(target, report.content);
   const filename = path.basename(saved.path);
   await custody.recordEdit('email_prepared', filename);
-  emailReport = { filename, title: EMAIL_REPORTS[type] };
-  return { path: saved.path, filename, savedTo: readEmailTo() };
+  emailReport = { filename, type, title: EMAIL_REPORTS[type] };
+  return { path: saved.path, filename, savedTo: String(readEmailConfig()[addressKey(type)] || '') };
 }
 
 async function handleEmailOpenDraft({ to = '', remember = false } = {}) {
   await custody.requireLabel();
   if (!emailReport) throw new Error('Create the report first.');
-  const { filename, title } = emailReport;
+  const { filename, title, type } = emailReport;
   const recipients = parseEmailTo(to);
   fs.mkdirSync(path.dirname(getEmailConfigPath()), { recursive: true });
-  fs.writeFileSync(getEmailConfigPath(), `${JSON.stringify({ to: remember ? recipients : '' })}\n`, 'utf8');
+  fs.writeFileSync(getEmailConfigPath(), `${JSON.stringify({ ...readEmailConfig(), [addressKey(type)]: remember ? recipients : '' })}\n`, 'utf8');
   const query = new URLSearchParams({
     view: 'cm', fs: '1', ...(recipients && { to: recipients }), su: `MedInventory ${title}`, body: `The ${title} is attached: ${filename}`,
   });
@@ -495,6 +498,7 @@ function buildAppMenu() {
         { label: 'Stock Inventory', accelerator: 'Alt+5', click: () => mainWindow && mainWindow.webContents.send('menu:navigate', 'inv') },
         { label: 'Audit Ledger', accelerator: 'Alt+6', click: () => mainWindow && mainWindow.webContents.send('menu:navigate', 'history') },
         { label: 'Scan / Add Drug', accelerator: 'Alt+7', click: () => mainWindow && mainWindow.webContents.send('menu:navigate', 'scan') },
+        { label: 'Feedback', accelerator: 'Alt+8', click: () => mainWindow && mainWindow.webContents.send('menu:navigate', 'feedback') },
       ],
     },
     {
@@ -566,6 +570,9 @@ function registerIpcHandlers() {
   ipcMain.handle('count:start', asCounter((_payload, who) => service.startCount(who)));
   ipcMain.handle('count:save', asCounter((payload, who) => service.saveCountLine(payload, who)));
   ipcMain.handle('count:finish', asCounter((id, who) => service.finishCount(id, who)));
+  ipcMain.handle('feedback:list', wrapIpc(() => service.getFeedback()));
+  ipcMain.handle('feedback:add', asCounter((payload, who) => service.addFeedback(payload, who)));
+  ipcMain.handle('feedback:delete', asCounter((id, who) => service.deleteFeedback(id, who)));
   ipcMain.handle('email:prepare', wrapIpc((type, filters) => handleEmailPrepare(type, filters)));
   ipcMain.handle('email:openDraft', wrapIpc((options) => handleEmailOpenDraft(options)));
 

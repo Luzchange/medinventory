@@ -213,6 +213,17 @@ const SCHEMA_SQL = `
     FOREIGN KEY (count_id) REFERENCES inventory_counts(id)
   );
   CREATE INDEX IF NOT EXISTS idx_count_lines_count ON inventory_count_lines(count_id, medication_id);
+
+  -- Ideas and problem reports for the developer
+  CREATE TABLE IF NOT EXISTS feedback (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    area TEXT NOT NULL,
+    details TEXT NOT NULL,
+    submitted_by TEXT NOT NULL,
+    app_version TEXT NOT NULL,
+    submitted_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
 `;
 
 // Opens a bundled read-only SQLite database (e.g. the offline FDA NDC Directory).

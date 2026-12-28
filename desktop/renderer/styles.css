@@ -1257,7 +1257,7 @@ html, body {
   }
 
   .nav-text {
-    flex: 0;
+    flex: 0 0 auto;
     font-size: 10.5px;
     line-height: 1.1;
     white-space: nowrap;
@@ -1440,6 +1440,16 @@ html, body {
     padding: 5px 7px;
     font-size: 11px;
   }
+  /* Eight tabs: use the side padding so the longest labels are not cut off */
+  .sidebar {
+    padding: 5px 3px;
+  }
+  .nav-list {
+    gap: 1px;
+  }
+  .nav-item {
+    padding: 5px 0;
+  }
   .nav-icon {
     font-size: 16px;
   }
@@ -1489,6 +1499,8 @@ html, body {
 .import-qty [data-counted] { width: 96px; }
 .count-progress { margin-bottom: 12px; font-size: 14px; }
 .count-done { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
+.feedback-item { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 8px; }
+.feedback-text { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .email-steps { margin: 0 0 14px; padding-left: 20px; }
 .email-steps li { margin-bottom: 12px; }
 
