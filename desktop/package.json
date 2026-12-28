@@ -1,7 +1,7 @@
 {
   "name": "medinventory-desktop",
   "productName": "MedInventory",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "author": "Guru",
   "description": "MedInventory — Clinical Drug Inventory & Chain of Custody for Windows",
   "main": "main.cjs",
@@ -11,7 +11,7 @@
     "prestart": "npm run sync && npm run icon",
     "start": "electron .",
     "pretest": "npm run sync",
-    "test": "node tests/test_desktop_backend.mjs && node tests/test_checkout_and_scan.mjs && node tests/test_id_custody.mjs && node tests/test_import.mjs && node tests/test_count.mjs && node tests/test_feedback.mjs",
+    "test": "node tests/test_desktop_backend.mjs && node tests/test_checkout_and_scan.mjs && node tests/test_id_custody.mjs && node tests/test_chip.mjs && node tests/test_import.mjs && node tests/test_count.mjs && node tests/test_feedback.mjs",
     "prebuild:win": "npm run sync && npm run icon",
     "build:win": "electron-builder --win --x64",
     "build:dir": "electron-builder --win dir --x64"
@@ -19,6 +19,7 @@
   "dependencies": {
     "@zxing/browser": "^0.1.5",
     "@zxing/library": "^0.21.3",
+    "koffi": "3.5.1",
     "sql.js": "^1.12.0"
   },
   "devDependencies": {
@@ -47,7 +48,9 @@
       "assets/icon.ico",
       "package.json",
       "!tests/**",
-      "!scripts/**"
+      "!scripts/**",
+      "!node_modules/@koromix/koffi-linux-*/**",
+      "!node_modules/koffi/{vendor,doc}/**"
     ],
     "asar": true,
     "win": {
@@ -56,11 +59,15 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         },
         {
           "target": "portable",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ]
     },

@@ -89,6 +89,7 @@ contextBridge.exposeInMainWorld('medInventory', {
     return () => ipcRenderer.removeListener('scan:received', listener);
   },
   onMemberCard: (cb) => ipcRenderer.on('member:card', (_e, person) => cb(person)),
+  onReaderStatus: (cb) => ipcRenderer.on('member:reader', (_e, message) => cb(message)),
   onMemberChanged: (cb) => ipcRenderer.on('member:changed', (_e, member) => cb(member)),
   onMenuScanner: (cb) => {
     const listener = () => cb();
