@@ -5,6 +5,11 @@ const ResEdit = require('resedit');
 exports.default = async function afterPack(context) {
   if (context.electronPlatformName !== 'win32') return;
 
+  // npm installs only the build machine's own copy of this library. On Linux or macOS, add it with:
+  // npm install --no-save --force @koromix/koffi-win32-x64
+  const reader = path.join(context.appOutDir, 'resources', 'app.asar.unpacked', 'node_modules', '@koromix', 'koffi-win32-x64');
+  if (!fs.existsSync(reader)) throw new Error(`[after-pack] Card reader library not found: ${reader}`);
+
   const exePath = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.exe`);
   const iconPath = path.resolve(__dirname, '..', 'assets', 'icon.ico');
 

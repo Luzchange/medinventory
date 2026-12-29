@@ -343,6 +343,38 @@ async function verifyPhoneId({ cdp, scanUrl }, screenshotDir) {
   console.log('[PASS] Phone ID signs a member in, names the receiver, and both appear in the ledger and log.');
 }
 
+// The signed-in member's card stays in the reader; another member's card is then inserted as the receiver, then signs in
+async function verifyCardReader({ cdp }, screenshotDir) {
+  const shot = async (name) => { if (screenshotDir) await cdp.screenshot(path.join(screenshotDir, `${name}.png`)); };
+  const insert = (inserted, name, id_last4) => fs.writeFileSync(process.env.MEDINV_TEST_READER_STATE,
+    JSON.stringify({ readers: [{ reader: 'Test', present: Boolean(name), inserted }], person: { card: 'CAC', name, rank: '', id_last4 } }));
+  const until = async (js, what) => { for (let i = 0; i < 50; i += 1) { if (await cdp.eval(`return ${js};`)) return; await sleep(200); } throw new Error(`Card reader: ${what}`); };
+  const reader = `document.getElementById('id-reader').textContent`;
+  await cdp.eval(`await window.medInventory.member.signIn('DOE, JANE');`);
+  insert(1, 'DOE, JANE', '7788');
+  await cdp.click('#nav-checkout');
+  await cdp.click('#co-receiver-scan');
+  await until(`/already in the reader is not used/.test(${reader})`, 'the card left in the reader is explained');
+  assert.equal(await cdp.eval(`return document.getElementById('id-name').value;`), '');
+  insert(2);
+  await until(`/Insert a CAC/.test(${reader})`, 'asks for a card');
+  await shot('reader-waiting');
+  insert(3, 'ROE, SAM', '1122');
+  await until(`document.getElementById('id-name').value === 'ROE, SAM'`, 'the inserted card is read');
+  await cdp.click('#id-confirm');
+  assert.equal(await cdp.text('#co-receiver'), 'ROE, SAM (ID …1122)');
+  await cdp.eval('await window.medInventory.member.signOut();');
+  await cdp.click('#btn-member');
+  await until(`document.getElementById('id-name').value === 'ROE, SAM'`, 'a card already in the reader signs in');
+  await shot('reader-read');
+  await cdp.click('#id-confirm');
+  assert.equal((await cdp.eval('return await window.medInventory.member.current();')).method, 'chip');
+  await cdp.eval('await window.medInventory.member.signOut();');
+  insert(4);
+  await cdp.click('#nav-dash');
+  console.log('[PASS] A card reader signs a member in and names the receiver; a card left in the reader is not mistaken for the receiver.');
+}
+
 // Import a list of already-scanned medications through the real button and preview
 async function verifyImport({ cdp }, importFile, screenshotDir) {
   const shot = async (name) => { if (screenshotDir) await cdp.screenshot(path.join(screenshotDir, `${name}.png`)); };
@@ -638,6 +670,10 @@ async function main() {
   process.env.MEDINVENTORY_IMPORT_FILE = importFile;
   const reportDir = path.join(tmpDir, 'reports');
   process.env.MEDINVENTORY_REPORT_DIR = reportDir;
+  if (process.env.MEDINV_E2E_ARGS) { // the installed app ignores the stand-in reader
+    process.env.MEDINV_TEST_READER = path.join(import.meta.dirname, 'fake-reader.cjs');
+    process.env.MEDINV_TEST_READER_STATE = path.join(reportDir, 'reader.json');
+  }
   let session = null;
 
   try {
@@ -1096,6 +1132,8 @@ async function main() {
     await verifyImport(session, importFile, screenshotDir);
     await verifyCount(session, reportDir, screenshotDir);
     await verifyFeedback(session, screenshotDir);
+    assert.ok(!/Card reader support did not load/.test(session.getStderr()), 'the packaged app can load the card reader library');
+    if (process.env.MEDINV_TEST_READER) await verifyCardReader(session, screenshotDir);
     await verifyCameraScan(session, screenshotDir);
     await stopExe(session.child, session.cdp);
     session = null;

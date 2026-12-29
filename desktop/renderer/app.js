@@ -765,11 +765,13 @@
   }
 
   const READ_HOW = {
+    chip: 'Read from the chip by the card reader.',
     camera: 'Read from the ID barcode by this camera.',
     phone: 'Read from the ID barcode by the phone.',
     phone_text: 'Read from the printed name by the phone. Check the spelling.',
   };
   let onPhoneCard = null; // set while an ID dialog is open
+  let onReaderStatus = null;
 
   function openIdDialog({ title, confirmLabel, onConfirm }) {
     let closed = false;
@@ -836,6 +838,7 @@
     openModal({
       title,
       bodyHtml: `
+        <div class="id-reader hidden" id="id-reader" role="status"></div>
         <div id="id-camera">
           <div class="webcam-box"><video id="id-video" muted playsinline></video><div class="webcam-reticle"></div></div>
           <select class="select hidden" id="id-camera-select" aria-label="Camera" style="margin-top:8px"></select>
@@ -849,13 +852,17 @@
           <input type="text" class="input" id="id-name" placeholder="LAST, FIRST" maxlength="80" autocomplete="off" />
         </div>
         <div class="item-sub">
-          The barcode is on the front of a CAC and the back of other IDs. To use the phone, turn on <strong>ID Card</strong> in MedInventory Scanner.
+          The easiest way to read a CAC is a card reader. For the camera, the barcode is on the front of a CAC and the back of other IDs. To use the phone, turn on <strong>ID Card</strong> in MedInventory Scanner.
           No picture is saved. The app keeps the name, rank and last 4 of the ID number.
         </div>
       `,
       onMount: () => {
-        api.member.openDialog();
         onPhoneCard = showCard;
+        onReaderStatus = (message) => {
+          el('id-reader').textContent = message;
+          el('id-reader').classList.toggle('hidden', !message);
+        };
+        api.member.openDialog();
         el('id-again').addEventListener('click', () => { el('id-name').value = ''; startCamera(); });
         el('id-camera-select').addEventListener('change', (e) => { state.idCameraId = e.target.value; startCamera(); });
         el('id-name').addEventListener('input', (e) => {
@@ -867,6 +874,7 @@
       onClose: () => {
         closed = true;
         onPhoneCard = null;
+        onReaderStatus = null;
         stopCamera();
         api.member.closeDialog();
       },
@@ -2877,7 +2885,7 @@
     async function loadSignIns() {
       const rows = (await api.member.log(state.histSearch)).slice(0, 300);
       const actions = { sign_in: 'Signed in', sign_out: 'Signed out', auto_sign_out: 'Signed out (idle)', app_closed: 'Signed out (app closed)', code_added: 'Barcode added', code_edited: 'Barcode edited', code_deleted: 'Barcode deleted', stock_added: 'Stock added', stock_imported: 'Stock imported', count_started: 'Count started', count_finished: 'Count finished', email_prepared: 'Report prepared for email', email_draft: 'Email draft opened', stock_edited: 'Stock edited', stock_deleted: 'Stock deleted', feedback_deleted: 'Feedback deleted' };
-      const methods = { camera: 'ID scanned, this computer', phone: 'ID scanned, phone', phone_text: 'Printed name, phone', typed: 'Typed, ID not scanned' };
+      const methods = { chip: 'ID read by card reader', camera: 'ID scanned, this computer', phone: 'ID scanned, phone', phone_text: 'Printed name, phone', typed: 'Typed, ID not scanned' };
       listEl.innerHTML = !rows.length ? '<div class="empty-state">No entries found.</div>' : rows.map((l) => `
         <div class="card" style="margin-bottom:8px">
           <div class="item-title">${esc(actions[l.action] || l.action)}: ${esc(`${l.member_rank || ''} ${l.member_name}`.trim())}${l.id_last4 ? ` (ID …${esc(l.id_last4)})` : ''}</div>
@@ -3468,6 +3476,7 @@
 
     document.getElementById('btn-member').addEventListener('click', openMemberMenu);
     api.onMemberCard((person) => { if (onPhoneCard) onPhoneCard(person); });
+    api.onReaderStatus((message) => { if (onReaderStatus) onReaderStatus(message); });
     api.onMemberChanged((member) => {
       if (state.member && !member) showToast('Signed out. Scan an ID to sign in.', 'info');
       setMember(member);

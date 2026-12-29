@@ -9,6 +9,7 @@ let service = null;
 let createServiceFn = null;
 let scanServer = null;
 let custody = null;
+let chipWatcher = null; // null where Windows card readers are not available
 
 function getDefaultLocalDataDir() {
   if (process.platform === 'win32') {
@@ -593,8 +594,14 @@ function registerIpcHandlers() {
   ipcMain.handle('ledger:quarantine', wrapIpc((search) => service.listQuarantine(search)));
 
   ipcMain.handle('member:current', wrapIpc(() => custody.current()));
-  ipcMain.handle('member:openDialog', wrapIpc(() => custody.openDialog()));
-  ipcMain.handle('member:closeDialog', wrapIpc(() => custody.closeDialog()));
+  ipcMain.handle('member:openDialog', wrapIpc(() => {
+    custody.openDialog();
+    if (chipWatcher) chipWatcher.start({ acceptPresent: !custody.current() });
+  }));
+  ipcMain.handle('member:closeDialog', wrapIpc(() => {
+    if (chipWatcher) chipWatcher.stop();
+    custody.closeDialog();
+  }));
   ipcMain.handle('member:readCard', wrapIpc((raw) => custody.readCard(raw)));
   ipcMain.handle('member:signIn', wrapIpc((name) => custody.signIn(name)));
   ipcMain.handle('member:signOut', wrapIpc(() => custody.signOut()));
@@ -724,6 +731,19 @@ if (!gotLock) {
 
     const { createCustody } = await import(pathToFileURL(path.join(__dirname, 'backend', 'custody.mjs')).href);
     custody = createCustody({ getDb: () => service.db, onChange: (member) => sendToWindow('member:changed', member) });
+    const { createChipWatcher, openWinscard } = await import(pathToFileURL(path.join(__dirname, 'backend', 'chip.mjs')).href);
+    // Tests on the source code can stand in for a reader; the installed app always uses the real one
+    const chipReader = !app.isPackaged && process.env.MEDINV_TEST_READER ? require(process.env.MEDINV_TEST_READER) : openWinscard();
+    if (chipReader) {
+      chipWatcher = createChipWatcher({
+        ...chipReader,
+        onCard: (person) => {
+          const card = custody.receiveFromChip(person);
+          if (card) sendToWindow('member:card', card);
+        },
+        onStatus: (message) => sendToWindow('member:reader', message),
+      });
+    }
     setInterval(() => custody.checkIdle().catch((err) => console.error('Sign-out failed:', err)), 15000);
 
     registerIpcHandlers();
@@ -748,6 +768,7 @@ if (!gotLock) {
     closing = true;
     event.preventDefault();
     if (scanServer) scanServer.stop();
+    if (chipWatcher) chipWatcher.stop();
     try {
       if (custody) await custody.signOut('app_closed');
     } catch (err) {

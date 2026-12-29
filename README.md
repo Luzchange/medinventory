@@ -40,8 +40,8 @@ A standalone Windows desktop app lives in `desktop/` and shares the authoritativ
     npm run build:win
 
 Outputs:
-- `desktop/dist/MedInventory-1.7.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
-- `desktop/dist/MedInventory-1.7.0-Windows-Portable.exe` (single-file zero-install portable executable)
+- `desktop/dist/MedInventory-1.8.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
+- `desktop/dist/MedInventory-1.8.0-Windows-Portable.exe` (single-file zero-install portable executable)
 - `desktop/dist/win-unpacked/MedInventory.exe` (unpacked fast-launch executable)
 
 Data is stored strictly locally on the device in `%LOCALAPPDATA%\MedInventory\medinventory.db` by default (never roaming profiles), and can be changed anytime inside the app via the header storage chip, **About → Change Storage Folder…**, or **File → Change Local Storage Folder…** (or `--db-path=<path>`). Run verification tests with `npm test` and `node tests/test_exe_e2e.mjs dist/win-unpacked/MedInventory.exe`.
@@ -120,8 +120,9 @@ Checking out, returning, reconciling, and editing stock or saved barcodes need a
 **Get approval first.** Federal rules limit copying and scanning of military IDs, and DoD guidance has told members not to let others scan their CAC. Check with your security, privacy or legal office before scanning real cards.
 
 1. Open MedInventory. The **Sign In with ID** window opens; later, use **Sign In** or your name in the top bar.
-2. Scan the ID, one of two ways:
-   - **Laptop camera:** hold the wide barcode flat, 6 to 10 inches from the camera. It is on the front of a CAC, and on the back of dependent and retiree IDs and driver's licenses.
+2. Scan the ID, one of three ways:
+   - **Card reader (v1.8.0), the most reliable for a CAC on a laptop:** insert the CAC, chip first, in a USB or built-in smart card reader. No PIN is needed. The name appears by itself.
+   - **Laptop camera:** hold the wide barcode flat, 6 to 10 inches from the camera. It is on the front of a CAC, and on the back of dependent and retiree IDs and driver's licenses. ID bars are very small, so many laptop cameras, 720p ones above all, cannot read them.
    - **Phone:** in MedInventory Scanner 1.1.1 or later, turn on **ID Card** and point it at the card. If it finds no barcode, it reads the printed name on the front.
 3. Check the name and tap **Sign In**.
 
@@ -131,9 +132,11 @@ The member is signed out after 15 idle minutes, when the app closes, or with **S
 
 **Ledger → Sign-Ins & Edits** lists sign-ins, sign-outs, and each stock or saved-barcode edit with its old and new values. It has its own CSV export. A crash or power loss leaves no sign-out entry. The movement CSV has a `received_by` column.
 
+With a card reader, a CAC already in the reader signs you in. For **Received By**, or to switch member, that card is ignored until another one is inserted. The app reads the public certificate on the chip, which has the name but not the rank. Taking the card out does not sign you out.
+
 - **Saved:** name, rank, last 4 of the ID number, how it was read, and the time.
 - **Not saved:** card pictures, the barcode contents, Social Security number, birth date or full ID number.
-- **Limits:** a scan shows the name on the card. It does not prove the card is genuine or belongs to the person holding it. The CAC layout comes from a public 2011 DoD sample, and newer cards may differ. The phone sends the name over the local network without encryption or a password, so while an ID window is open, any device on that network can send a name that is recorded as scanned. Use a trusted network, and check the name against the card before confirming.
+- **Limits:** a scan or chip read shows the name on the card. It does not prove the card is genuine or belongs to the person holding it. The CAC layout comes from a public 2011 DoD sample, and newer cards may differ. The phone sends the name over the local network without encryption or a password, so while an ID window is open, any device on that network can send a name that is recorded as scanned. Use a trusted network, and check the name against the card before confirming.
 
 Medication scanning ignores ID barcodes: they are not shown, looked up or saved.
 

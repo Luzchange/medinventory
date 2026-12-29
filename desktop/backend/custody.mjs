@@ -55,6 +55,13 @@ export function createCustody({ getDb, now = Date.now, onChange = () => {} }) {
       return view(card);
     },
 
+    // Name fields already taken from the chip of a card in this computer's reader
+    receiveFromChip(person) {
+      if (!waiting) return null;
+      card = { ...person, method: 'chip' };
+      return view(card);
+    },
+
     // Name fields from the phone, which reads the barcode itself. Null when nobody asked for a card.
     receiveFromPhone(payload) {
       if (!waiting) return null;

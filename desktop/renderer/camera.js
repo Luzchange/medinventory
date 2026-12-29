@@ -4,6 +4,8 @@
 
   const MEDICATION = ['EANUPC', 'Code128', 'Code39', 'Code93', 'DataBar', 'ITF', 'Codabar', 'DataMatrix', 'QRCode', 'Aztec'];
   const HINT = 'Hold the barcode flat inside the blue frame, about 6 to 10 inches away. If it looks blurry, move it back.';
+  // The small bars on an ID need about twice the detail of a medication barcode
+  const LOW_DETAIL = 'This camera shows little detail, so it may not read an ID barcode. Use a card reader for a CAC, use the phone, or type the name.';
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   let ready = null;
@@ -40,10 +42,10 @@
 
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  function grab(video, crop, width) {
+  function grab(video, crop, width, enlarge = 1) {
     const sw = video.videoWidth * crop;
     const sh = video.videoHeight * crop;
-    const w = Math.min(width, Math.round(sw));
+    const w = Math.min(width, Math.round(sw * enlarge));
     const h = Math.round((w * sh) / sw);
     canvas.width = w;
     canvas.height = h;
@@ -56,8 +58,8 @@
   }
 
   /** The middle of the picture with its edges sharpened: laptop cameras cannot focus up close. */
-  function sharpened(video, width, radius, strength) {
-    const { draw } = grab(video, 0.67, width);
+  function sharpened(video, width, radius, strength, enlarge) {
+    const { draw } = grab(video, 0.67, width, enlarge);
     const image = draw('none');
     const soft = draw(`blur(${radius}px)`).data;
     const d = image.data;
@@ -73,6 +75,13 @@
     (video) => grab(video, 1, 1280).draw('none'),
     (video) => sharpened(video, 1280, 2, 2),
     (video) => sharpened(video, 960, 3, 4),
+  ];
+
+  // ID bars can be under two pixels wide on a 720p camera; the reader finds them only once they are enlarged
+  const ID_VIEWS = [
+    ...VIEWS,
+    (video) => sharpened(video, 1720, 4, 2, 2),
+    (video) => sharpened(video, 1720, 4, 4, 2),
   ];
 
   function isBlack({ data }) {
@@ -97,6 +106,7 @@
     };
 
     async function readLoop() {
+      const views = formats.includes('PDF417') ? ID_VIEWS : VIEWS;
       const options = { formats, tryHarder: true, tryRotate: true, tryInvert: false, maxNumberOfSymbols: 1, textMode: 'Plain' };
       const began = Date.now();
       let last = '';
@@ -110,11 +120,11 @@
           continue;
         }
         if (!status) say('Camera on. Hold the barcode inside the blue frame.');
-        const view = turn % VIEWS.length;
-        const image = VIEWS[view](video);
+        const view = turn % views.length;
+        const image = views[view](video);
         if (view === 0) darkSince = isBlack(image) ? darkSince || Date.now() : 0;
         if (darkSince && Date.now() - darkSince > 1500) say('The camera picture is black. Open the privacy cover over the camera, or press its keyboard key.');
-        else if (!darkSince && (Date.now() - began > 8000 || status.startsWith('The camera'))) say(HINT);
+        else if (!darkSince && (Date.now() - began > 8000 || status.startsWith('The camera'))) say(formats.includes('PDF417') && video.videoWidth < 1600 ? LOW_DETAIL : HINT);
         const [found] = await window.ZXingWASM.readBarcodes(image, options);
         if (stopped) return;
         const text = found && found.isValid ? textOf(found) : '';
