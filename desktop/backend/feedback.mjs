@@ -1,13 +1,13 @@
 // Wishlist and problem reports for the developer. Kept on this computer until a member emails or exports them.
-export const FEEDBACK_KINDS = { idea: 'Idea', problem: 'Problem' };
+export const FEEDBACK_KINDS = { idea: 'Wish List', recommend: 'Recommended Add', problem: 'Problem' };
 export const FEEDBACK_AREAS = ['General', 'Hub', 'Check Out', 'Return', 'Outstanding', 'Stock', 'Inventory Count', 'Ledger', 'Scan', 'Phone Scanner', 'ID Sign-In', 'Reports and Email'];
 const MAX_LENGTH = 2000;
 
 export async function addFeedback(db, { kind, area, details } = {}, { by, version }) {
   const text = String(details || '').trim();
-  if (!Object.hasOwn(FEEDBACK_KINDS, kind)) throw new Error('Choose Idea or Problem.');
+  if (!Object.hasOwn(FEEDBACK_KINDS, kind)) throw new Error('Choose Wish List, Recommended Add or Problem.');
   if (!FEEDBACK_AREAS.includes(area)) throw new Error('Choose which part of the app this is about.');
-  if (!text) throw new Error('Describe your idea or the problem first.');
+  if (!text) throw new Error('Describe it first.');
   if (text.length > MAX_LENGTH) throw new Error(`Keep it under ${MAX_LENGTH} characters.`);
   const r = await db.runAsync('INSERT INTO feedback (kind, area, details, submitted_by, app_version) VALUES (?,?,?,?,?)', [kind, area, text, by, version]);
   return { id: r.lastInsertRowId };

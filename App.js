@@ -149,7 +149,7 @@ export default function App() {
                   <Image source={require('./assets/icon.png')} style={s.aboutLogo} />
                   <View style={{ flex: 1 }}>
                     <Text style={s.aboutTitle}>About Developer</Text>
-                    <Text style={s.aboutDev}>Developed by Guru C³</Text>
+                    <Text style={s.aboutDev}>Developed by Guru + C³</Text>
                   </View>
                 </View>
                 <View style={s.disclaimerBox}>

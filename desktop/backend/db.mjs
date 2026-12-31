@@ -184,6 +184,17 @@ const SCHEMA_SQL = `
     logged_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
+  -- Who a CAC belongs to, for sign-in by phone tap. A tap gives no name, so it is linked once.
+  -- card_key is a one-way code made by the phone; the full DoD ID number is not stored.
+  CREATE TABLE IF NOT EXISTS id_links (
+    card_key TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    rank TEXT NOT NULL DEFAULT '',
+    id_last4 TEXT NOT NULL DEFAULT '',
+    verified INTEGER NOT NULL DEFAULT 0, -- 1: the name was read from an ID with the same last 4
+    linked_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
   -- Inventory counts. Each line keeps the medication as it was when counted, so later edits do not change a finished count.
   CREATE TABLE IF NOT EXISTS inventory_counts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -5,6 +5,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
+    <uses-permission android:name="android.permission.NFC" />
+
+    <!-- Tapping a CAC is optional -->
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
     <!-- Manual entry still works on devices without a camera -->
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 

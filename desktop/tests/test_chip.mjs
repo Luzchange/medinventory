@@ -65,6 +65,7 @@ const cards = [];
 const messages = [];
 const watcher = createChipWatcher({
   interval: 5,
+  hintAfter: 60,
   readers: async () => slots,
   read: async () => { if (failures) { failures -= 1; throw new Error('Reset.'); } return SMITH; },
   onCard: (p) => cards.push(p),
@@ -73,9 +74,10 @@ const watcher = createChipWatcher({
 const slot = (present, inserted) => [{ reader: 'R', present, inserted }];
 
 watcher.start({ acceptPresent: true });
-await until(() => messages.at(-1) === '');
+await until(() => /No card reader found/.test(messages.at(-1)));
 slots = slot(false, 0);
 await until(() => /Insert a CAC/.test(messages.at(-1)));
+await until(() => /has not detected a card/.test(messages.at(-1)));
 slots = slot(true, 1);
 await until(() => cards.length === 1);
 await settle();

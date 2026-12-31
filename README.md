@@ -2,12 +2,14 @@
 
 Features: Expo Camera barcode scanning, openFDA NDC lookup, local SQLite inventory (expo-sqlite), CSV export via the Android share sheet.
 
-## Download (v1.7.0)
+## Download (v1.9.0)
 
-- **Windows 10/11:** [MedInventory-1.7.0-Windows-Setup.exe](https://github.com/Luzchange/medinventory/releases/download/v1.7.0/MedInventory-1.7.0-Windows-Setup.exe) (105 MB)
-- **Android phone scanner:** [MedInventory-Scanner-1.1.2.apk](https://github.com/Luzchange/medinventory/releases/download/v1.7.0/MedInventory-Scanner-1.1.2.apk) (35 MB)
+- **Windows 10/11:** [MedInventory-1.9.0-Windows-Setup.exe](https://github.com/Luzchange/medinventory/releases/download/v1.9.0/MedInventory-1.9.0-Windows-Setup.exe) (105 MB)
+- **Android phone scanner:** [MedInventory-Scanner-1.9.0.apk](https://github.com/Luzchange/medinventory/releases/download/v1.9.0/MedInventory-Scanner-1.9.0.apk) (35 MB)
 
-Install steps are under [Phone Barcode Scanner](#phone-barcode-scanner-android). Read the [release notes](https://github.com/Luzchange/medinventory/releases/tag/v1.7.0) first: they cover what is new, what has not been tested, and the approval needed before scanning military IDs.
+**Version numbers:** from 1.9.0, the Windows app and the Android scanner share one number. Install the same version of both. Earlier scanners had their own numbers, up to 1.2.0.
+
+Install steps are under [Phone Barcode Scanner](#phone-barcode-scanner-android). Read the [release notes](https://github.com/Luzchange/medinventory/releases/tag/v1.9.0) first: they cover what is new, what has not been tested, and the approval needed before scanning military IDs.
 
 ## Offline FDA NDC Database (v1.1.0)
 Both the Android and Windows apps bundle a read-only copy of the FDA **National Drug Code Directory** (`assets/fda_ndc.db`, ~37 MB, ~139k products / ~257k package NDCs). Scan lookup order:
@@ -40,8 +42,8 @@ A standalone Windows desktop app lives in `desktop/` and shares the authoritativ
     npm run build:win
 
 Outputs:
-- `desktop/dist/MedInventory-1.8.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
-- `desktop/dist/MedInventory-1.8.0-Windows-Portable.exe` (single-file zero-install portable executable)
+- `desktop/dist/MedInventory-1.9.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
+- `desktop/dist/MedInventory-1.9.0-Windows-Portable.exe` (single-file zero-install portable executable)
 - `desktop/dist/win-unpacked/MedInventory.exe` (unpacked fast-launch executable)
 
 Data is stored strictly locally on the device in `%LOCALAPPDATA%\MedInventory\medinventory.db` by default (never roaming profiles), and can be changed anytime inside the app via the header storage chip, **About → Change Storage Folder…**, or **File → Change Local Storage Folder…** (or `--db-path=<path>`). Run verification tests with `npm test` and `node tests/test_exe_e2e.mjs dist/win-unpacked/MedInventory.exe`.
@@ -95,9 +97,9 @@ From version 1.6.0, times in reports and on screen are in East Africa Time and m
 
 Version 1.5.0 adds two tables and changes no existing records.
 
-## Feedback for the Developer (v1.7.0)
+## Wish List and Recommended Adds
 
-Open **Feedback** (Alt+8) to ask for a feature or report a problem. Sign in, choose the type and the part of the app, describe it and tap **Save Feedback**. Do not include patient information.
+Open **Wish List** (Alt+8, called Feedback in 1.7.0) to ask for a feature, recommend something to add, or report a problem. Anyone who uses the app can add to it: sign in, choose **Wish List**, **Recommended Add** or **Problem**, choose the part of the app, describe it and tap **Add to List**. Do not include patient information.
 
 The list stays on that computer; nothing is sent automatically. **Email to Developer** uses the same steps as the reports: enter the developer's address, open the Gmail draft, attach the file and send. That address is remembered separately from the one for stock reports. **Export CSV** saves the same list, with who wrote each entry, when, and the app version.
 
@@ -120,10 +122,11 @@ Checking out, returning, reconciling, and editing stock or saved barcodes need a
 **Get approval first.** Federal rules limit copying and scanning of military IDs, and DoD guidance has told members not to let others scan their CAC. Check with your security, privacy or legal office before scanning real cards.
 
 1. Open MedInventory. The **Sign In with ID** window opens; later, use **Sign In** or your name in the top bar.
-2. Scan the ID, one of three ways:
-   - **Card reader (v1.8.0), the most reliable for a CAC on a laptop:** insert the CAC, chip first, in a USB or built-in smart card reader. No PIN is needed. The name appears by itself.
+2. Scan the ID, one of four ways:
+   - **Card reader (new), the most reliable for a CAC on a laptop:** insert the CAC, chip first, in a USB or built-in smart card reader. No PIN is needed. The name appears by itself.
    - **Laptop camera:** hold the wide barcode flat, 6 to 10 inches from the camera. It is on the front of a CAC, and on the back of dependent and retiree IDs and driver's licenses. ID bars are very small, so many laptop cameras, 720p ones above all, cannot read them.
-   - **Phone:** in MedInventory Scanner 1.1.1 or later, turn on **ID Card** and point it at the card. If it finds no barcode, it reads the printed name on the front.
+   - **Tap the CAC on the phone (new):** turn on **ID Card**, then hold the CAC flat and still against the back of the phone. The phone needs NFC turned on. See the first-tap note below.
+   - **Phone camera:** in MedInventory Scanner 1.1.1 or later, turn on **ID Card** and point it at the card. If it finds no barcode, it reads the printed name on the front.
 3. Check the name and tap **Sign In**.
 
 If a card will not scan, type the name. The Ledger then marks it `typed, ID not scanned`. A name the phone read from the printed text is marked `printed name, barcode not read`.
@@ -132,11 +135,14 @@ The member is signed out after 15 idle minutes, when the app closes, or with **S
 
 **Ledger → Sign-Ins & Edits** lists sign-ins, sign-outs, and each stock or saved-barcode edit with its old and new values. It has its own CSV export. A crash or power loss leaves no sign-out entry. The movement CSV has a `received_by` column.
 
+**First tap.** Over NFC, a CAC gives a card number without a PIN, but not the name. The first time, tap the card, then scan the barcode on its front, use a card reader, or type the name, and confirm. MedInventory links the card to that name, so later a tap is enough. The barcode or chip must have the same last 4 as the tapped card, or it is not linked. A typed name is marked `name not checked against it` until the same card's barcode or chip is read after a tap. A replacement CAC must be linked again. Links are kept on this computer only.
+
 With a card reader, a CAC already in the reader signs you in. For **Received By**, or to switch member, that card is ignored until another one is inserted. The app reads the public certificate on the chip, which has the name but not the rank. Taking the card out does not sign you out.
 
 - **Saved:** name, rank, last 4 of the ID number, how it was read, and the time.
+- **Saved for tapping:** a one-way code for the card, made from its card number. The full DoD ID number stays on the phone during the read and is not sent.
 - **Not saved:** card pictures, the barcode contents, Social Security number, birth date or full ID number.
-- **Limits:** a scan or chip read shows the name on the card. It does not prove the card is genuine or belongs to the person holding it. The CAC layout comes from a public 2011 DoD sample, and newer cards may differ. The phone sends the name over the local network without encryption or a password, so while an ID window is open, any device on that network can send a name that is recorded as scanned. Use a trusted network, and check the name against the card before confirming.
+- **Limits:** a scan or chip read shows the name on the card. A tap shows which card was used. None of these prove the card is genuine or that it belongs to the person holding it. The CAC layout comes from a public 2011 DoD sample, and newer cards may differ. The phone sends the name or tap code over the local network without encryption or a password, so while an ID window is open, any device on that network can send a name that is recorded as scanned. Use a trusted network, and check the name against the card before confirming.
 
 Medication scanning ignores ID barcodes: they are not shown, looked up or saved.
 
@@ -146,9 +152,9 @@ Medication scanning ignores ID barcodes: they are not shown, looked up or saved.
 
 ### 1. Install MedInventory on the Windows laptop
 
-Skip this if MedInventory 1.7.0 is already on the computer you will scan to. The steps are the same on a Windows tablet.
+Skip this if MedInventory 1.9.0 is already on the computer you will scan to. The steps are the same on a Windows tablet.
 
-1. Download [MedInventory-1.7.0-Windows-Setup.exe](https://github.com/Luzchange/medinventory/releases/download/v1.7.0/MedInventory-1.7.0-Windows-Setup.exe) on the laptop, or copy it over, and open it. It needs Windows 10 or 11.
+1. Download [MedInventory-1.9.0-Windows-Setup.exe](https://github.com/Luzchange/medinventory/releases/download/v1.9.0/MedInventory-1.9.0-Windows-Setup.exe) on the laptop, or copy it over, and open it. It needs Windows 10 or 11.
 2. The installer is not code-signed, so Windows may show "Windows protected your PC". Choose **More info → Run anyway**. On a managed work laptop, IT may need to approve it.
 3. Follow the installer, then open **MedInventory** from the desktop or Start menu.
 
@@ -163,7 +169,7 @@ The phone sends scans to one computer at a time. To switch, repeat step 3 below 
 
 ### 2. Install the APK on the phone
 
-1. Download [MedInventory-Scanner-1.1.2.apk](https://github.com/Luzchange/medinventory/releases/download/v1.7.0/MedInventory-Scanner-1.1.2.apk) on the phone, or copy it over by USB, email or shared drive.
+1. Download [MedInventory-Scanner-1.9.0.apk](https://github.com/Luzchange/medinventory/releases/download/v1.9.0/MedInventory-Scanner-1.9.0.apk) on the phone, or copy it over by USB, email or shared drive.
 2. Open it. If Android asks, allow installs from that app under **Install unknown apps**.
 3. Open **MedInventory Scanner** and allow the camera.
 

@@ -518,7 +518,7 @@
           <div>
             <div class="item-title" style="font-size:18px">MedInventory (JMAS MedInv)</div>
             <div class="item-sub">Clinical Drug Inventory &amp; Chain of Custody · v${esc(version)}</div>
-            <div class="about-dev-badge">Developed by Guru C³</div>
+            <div class="about-dev-badge">Developed by Guru + C³</div>
           </div>
         </div>
 
@@ -768,6 +768,8 @@
     chip: 'Read from the chip by the card reader.',
     camera: 'Read from the ID barcode by this camera.',
     phone: 'Read from the ID barcode by the phone.',
+    phone_nfc: 'CAC tapped on the phone.',
+    phone_nfc_typed: 'CAC tapped on the phone. The name linked to it was not checked against the card, so check it now.',
     phone_text: 'Read from the printed name by the phone. Check the spelling.',
   };
   let onPhoneCard = null; // set while an ID dialog is open
@@ -788,6 +790,9 @@
 
     function showCard(person) {
       if (closed) return;
+      el('id-tap').textContent = person.tap_note || '';
+      el('id-tap').classList.toggle('hidden', !person.tap_note);
+      if (!person.name) return; // a tapped CAC that is not linked yet
       stopCamera();
       card = person;
       el('id-name').value = person.name;
@@ -839,6 +844,7 @@
       title,
       bodyHtml: `
         <div class="id-reader hidden" id="id-reader" role="status"></div>
+        <div class="id-reader hidden" id="id-tap" role="status"></div>
         <div id="id-camera">
           <div class="webcam-box"><video id="id-video" muted playsinline></video><div class="webcam-reticle"></div></div>
           <select class="select hidden" id="id-camera-select" aria-label="Camera" style="margin-top:8px"></select>
@@ -852,7 +858,7 @@
           <input type="text" class="input" id="id-name" placeholder="LAST, FIRST" maxlength="80" autocomplete="off" />
         </div>
         <div class="item-sub">
-          The easiest way to read a CAC is a card reader. For the camera, the barcode is on the front of a CAC and the back of other IDs. To use the phone, turn on <strong>ID Card</strong> in MedInventory Scanner.
+          The easiest way to read a CAC is a card reader. For the camera, the barcode is on the front of a CAC and the back of other IDs. To use the phone, turn on <strong>ID Card</strong> in MedInventory Scanner, then hold a CAC against its back or scan the barcode.
           No picture is saved. The app keeps the name, rank and last 4 of the ID number.
         </div>
       `,
@@ -973,7 +979,7 @@
       return;
     }
     openModal({
-      title: type === 'feedback' ? 'Email Feedback to the Developer' : 'Email This Report',
+      title: type === 'feedback' ? 'Email the Wish List to the Developer' : 'Email This Report',
       bodyHtml: `
         <p style="margin-top:0">Saved as <strong id="email-file">${esc(report.filename)}</strong> in Documents, MedInventory Reports.</p>
         <ol class="email-steps">
@@ -2714,14 +2720,14 @@
   // 6. AUDIT LEDGER / HISTORY SCREEN
   // =========================================================================
   async function renderFeedback(main) {
-    const { areas, items } = await api.feedback.list();
+    const { areas, kinds, items } = await api.feedback.list();
     if (state.tab !== 'feedback') return;
     const draft = state.feedbackDraft;
     main.innerHTML = `
       <div class="page-header">
         <div>
-          <h1 class="page-title">Feedback</h1>
-          <p class="page-subtitle">Ask for a feature or report a problem. The list stays on this computer until you email or export it.</p>
+          <h1 class="page-title">Wish List &amp; Recommended Adds</h1>
+          <p class="page-subtitle">For everyone who uses the app: ask for a feature, recommend something to add, or report a problem. The list stays on this computer until you email or export it.</p>
         </div>
         <div class="btn-row">
           <button class="btn btn-outline" id="fb-export" ${items.length ? '' : 'disabled'}>Export CSV</button>
@@ -2733,28 +2739,27 @@
         <div class="field-row">
           <div class="field"><label class="label" for="fb-kind">Type</label>
             <select class="select" id="fb-kind">
-              <option value="idea">Idea or wish</option>
-              <option value="problem">Problem</option>
+              ${Object.entries(kinds).map(([k, label]) => `<option value="${k}">${esc(label)}</option>`).join('')}
             </select></div>
           <div class="field"><label class="label" for="fb-area">Part of the app</label>
             <select class="select" id="fb-area">${areas.map((a) => `<option>${esc(a)}</option>`).join('')}</select></div>
         </div>
-        <div class="field"><label class="label" for="fb-details">What would help, or what went wrong?</label>
+        <div class="field"><label class="label" for="fb-details">What would you like, or what went wrong?</label>
           <textarea class="input" id="fb-details" rows="3" maxlength="2000"></textarea>
           <div class="item-sub">Do not include patient information. Your name is saved with it.</div></div>
-        <button type="submit" class="btn btn-primary" id="fb-save">Save Feedback</button>
+        <button type="submit" class="btn btn-primary" id="fb-save">Add to List</button>
       </form>
 
-      <div class="section-title">Saved Feedback (${items.length})</div>
+      <div class="section-title">Saved Entries (${items.length})</div>
       ${items.length ? items.map((f) => `
         <div class="card feedback-item">
           <div>
-            <div><span class="badge ${f.kind === 'problem' ? 'badge-danger' : 'badge-ok'}">${f.kind === 'problem' ? 'Problem' : 'Idea'}</span> <strong>${esc(f.area)}</strong></div>
+            <div><span class="badge ${f.kind === 'problem' ? 'badge-danger' : f.kind === 'recommend' ? 'badge-info' : 'badge-ok'}">${esc(kinds[f.kind])}</span> <strong>${esc(f.area)}</strong></div>
             <div class="feedback-text">${esc(f.details)}</div>
             <div class="item-sub">${esc(f.submitted_by)} · ${esc(toLocalTime(f.submitted_at))} · v${esc(f.app_version)}</div>
           </div>
           <button class="btn btn-ghost btn-sm" data-fb-delete="${f.id}">Delete</button>
-        </div>`).join('') : '<div class="empty-state">No feedback saved yet.</div>'}
+        </div>`).join('') : '<div class="empty-state">Nothing on the list yet.</div>'}
     `;
 
     for (const key of ['kind', 'area', 'details']) {
@@ -2774,13 +2779,13 @@
         return;
       }
       draft.details = '';
-      showToast('Feedback saved. Email it when you are ready.', 'ok');
+      showToast('Added to the list. Email it when you are ready.', 'ok');
       if (state.tab === 'feedback') await renderFeedback(main);
     });
     main.querySelector('#fb-export').addEventListener('click', () => runCsvExport('feedback'));
     main.querySelector('#fb-email').addEventListener('click', () => runEmailReport('feedback'));
     main.querySelectorAll('[data-fb-delete]').forEach((btn) => btn.addEventListener('click', () => openModal({
-      title: 'Delete This Feedback?',
+      title: 'Delete This Entry?',
       bodyHtml: '<p style="margin:0">It is removed from this computer. Copies already emailed or exported are not affected.</p>',
       buttons: [
         { label: 'Cancel', cls: 'btn-ghost', id: 'fb-delete-cancel' },
@@ -2884,8 +2889,8 @@
 
     async function loadSignIns() {
       const rows = (await api.member.log(state.histSearch)).slice(0, 300);
-      const actions = { sign_in: 'Signed in', sign_out: 'Signed out', auto_sign_out: 'Signed out (idle)', app_closed: 'Signed out (app closed)', code_added: 'Barcode added', code_edited: 'Barcode edited', code_deleted: 'Barcode deleted', stock_added: 'Stock added', stock_imported: 'Stock imported', count_started: 'Count started', count_finished: 'Count finished', email_prepared: 'Report prepared for email', email_draft: 'Email draft opened', stock_edited: 'Stock edited', stock_deleted: 'Stock deleted', feedback_deleted: 'Feedback deleted' };
-      const methods = { chip: 'ID read by card reader', camera: 'ID scanned, this computer', phone: 'ID scanned, phone', phone_text: 'Printed name, phone', typed: 'Typed, ID not scanned' };
+      const actions = { sign_in: 'Signed in', id_linked: 'ID linked for phone tap', sign_out: 'Signed out', auto_sign_out: 'Signed out (idle)', app_closed: 'Signed out (app closed)', code_added: 'Barcode added', code_edited: 'Barcode edited', code_deleted: 'Barcode deleted', stock_added: 'Stock added', stock_imported: 'Stock imported', count_started: 'Count started', count_finished: 'Count finished', email_prepared: 'Report prepared for email', email_draft: 'Email draft opened', stock_edited: 'Stock edited', stock_deleted: 'Stock deleted', feedback_deleted: 'Wish list entry deleted' };
+      const methods = { chip: 'ID read by card reader', camera: 'ID scanned, this computer', phone: 'ID scanned, phone', phone_nfc: 'ID tapped, phone', phone_nfc_typed: 'ID tapped, name not checked', phone_text: 'Printed name, phone', typed: 'Typed, ID not scanned' };
       listEl.innerHTML = !rows.length ? '<div class="empty-state">No entries found.</div>' : rows.map((l) => `
         <div class="card" style="margin-bottom:8px">
           <div class="item-title">${esc(actions[l.action] || l.action)}: ${esc(`${l.member_rank || ''} ${l.member_name}`.trim())}${l.id_last4 ? ` (ID …${esc(l.id_last4)})` : ''}</div>

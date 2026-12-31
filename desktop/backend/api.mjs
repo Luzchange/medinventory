@@ -47,7 +47,7 @@ import {
   FDA_DB_PACKAGE_COUNT,
 } from '../core/fdaDbInfo.js';
 import { startCount, saveCountLine, finishCount, getOpenCount, listFinishedCounts } from './count.mjs';
-import { FEEDBACK_AREAS, addFeedback, deleteFeedback, listFeedback } from './feedback.mjs';
+import { FEEDBACK_AREAS, FEEDBACK_KINDS, addFeedback, deleteFeedback, listFeedback } from './feedback.mjs';
 import { resolveScan } from './scan-match.mjs';
 import { applyImport, decodeImportFile, previewImport } from './import.mjs';
 import {
@@ -333,7 +333,7 @@ export async function createMedInventoryService(dbFilePath, options = {}) {
     async finishCount(id, who) { return finishCount(db, id, who); },
 
     // Feedback for the developer
-    async getFeedback() { return { areas: FEEDBACK_AREAS, items: await listFeedback(db) }; },
+    async getFeedback() { return { areas: FEEDBACK_AREAS, kinds: FEEDBACK_KINDS, items: await listFeedback(db) }; },
     async addFeedback(payload, { by }) {
       refuseIdBarcode(payload && payload.details);
       return addFeedback(db, payload, { by, version: APP_VERSION });

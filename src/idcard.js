@@ -97,6 +97,7 @@ export function parseIdCard(raw, today = new Date().toISOString().slice(0, 10)) 
 /** How a person appears in the ledger, e.g. "PVT SMITH, JOHN H (ID …3413)". Typed names are marked as such. */
 export function memberLabel({ name, rank, id_last4, method }) {
   const who = `${rank ? `${rank} ` : ''}${name}`;
+  if (method === 'phone_nfc_typed') return `${who} (tapped ID${id_last4 ? ` …${id_last4}` : ''}, name not checked against it)`;
   if (method === 'phone_text') return `${who} (printed name, barcode not read)`;
   return method === 'typed' ? `${who} (typed, ID not scanned)` : id_last4 ? `${who} (ID …${id_last4})` : who;
 }

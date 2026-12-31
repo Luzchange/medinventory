@@ -20,8 +20,8 @@ android {
         applicationId = "com.medinventory.scanner"
         minSdk = 24
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.1.2"
+        versionCode = 7
+        versionName = "1.9.0" // same as desktop/package.json
     }
 
     signingConfigs {

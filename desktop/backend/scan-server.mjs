@@ -48,10 +48,10 @@ function readJson(req) {
  * Local HTTP endpoint for the Android scanner.
  *   GET  /api/health  -> { ok, app, version }
  *   POST /api/scan    -> { ok, status, ndc, matches, ... }
- *   POST /api/id      -> { ok, delivered } accepted only while an ID dialog is open
+ *   POST /api/id      -> { ok, delivered, linked } accepted only while an ID dialog is open
  * It only looks medication up and forwards the result to the open window. It cannot change stock.
  */
-export function createScanServer({ resolveScan, onScan, onIdentity = () => false, version = '' }) {
+export function createScanServer({ resolveScan, onScan, onIdentity = async () => ({ delivered: false }), version = '' }) {
   let server = null;
   let error = null;
 
@@ -79,7 +79,7 @@ export function createScanServer({ resolveScan, onScan, onIdentity = () => false
       const body = await readJson(req);
       if (path === '/api/id') {
         try {
-          return send(200, { ok: true, delivered: Boolean(onIdentity(body)) });
+          return send(200, { ok: true, ...(await onIdentity(body)) });
         } catch (err) {
           return send(400, { ok: false, error: err.message });
         }

@@ -46,7 +46,7 @@ exports.default = async function afterPack(context) {
       {
         FileDescription: 'MedInventory — Clinical Drug Inventory & Chain of Custody',
         ProductName: 'MedInventory',
-        CompanyName: 'Developed by Guru C³',
+        CompanyName: 'Developed by Guru + C³',
         LegalCopyright: 'Copyright © 2026 Guru — MedInventory',
         OriginalFilename: 'MedInventory.exe',
         InternalName: 'MedInventory',

@@ -5,6 +5,9 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.nfc.NfcAdapter
+import android.nfc.Tag
+import android.nfc.tech.IsoDep
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -46,6 +49,8 @@ class MainActivity : AppCompatActivity() {
     private var camera: Camera? = null
     private var paused = false // single-scan mode: waiting for "Scan Next"
     private var sending = false
+    private var linking = false // a tapped CAC needs its name once: wait for its barcode
+    private val nfc by lazy { if (pairing) null else NfcAdapter.getDefaultAdapter(this) } // null: phone has no NFC
 
     private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startCamera() else showCameraProblem(getString(R.string.camera_denied), true)
@@ -68,6 +73,8 @@ class MainActivity : AppCompatActivity() {
         }
         ui.idSwitch.setOnCheckedChangeListener { _, on ->
             analyzer?.idMode = on
+            linking = false
+            listenForTaps(on)
             resumeScanning()
         }
         ui.torchSwitch.setOnCheckedChangeListener { _, on -> camera?.cameraControl?.enableTorch(on) }
@@ -97,6 +104,38 @@ class MainActivity : AppCompatActivity() {
             else -> "Tablet ${prefs.host}:${prefs.port}"
         }
         if (camera == null && hasCameraPermission()) startCamera()
+        if (ui.idSwitch.isChecked) {
+            listenForTaps(true)
+            if (!paused && !sending && !linking) resumeScanning() // NFC may have been turned on in the phone's settings
+        }
+    }
+
+    override fun onPause() {
+        listenForTaps(false)
+        super.onPause()
+    }
+
+    private fun listenForTaps(on: Boolean) {
+        val adapter = nfc ?: return
+        if (!on) return adapter.disableReaderMode(this)
+        val flags = NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK
+        adapter.enableReaderMode(this, { tag -> // not the main thread
+            val read = readTag(tag)
+            runOnUiThread { onTap(read) }
+        }, flags, null)
+    }
+
+    private fun readTag(tag: Tag): TapRead {
+        val chip = IsoDep.get(tag) ?: return TapRead(null, "This is not a CAC, or it cannot be read by tapping.")
+        return try {
+            chip.use {
+                it.connect()
+                it.timeout = 3000
+                CacTap.read(IdCardParser.isoDate(System.currentTimeMillis()), it::transceive)
+            }
+        } catch (e: Exception) { // IOException, or SecurityException when the card has already left
+            TapRead(null, "The card moved too soon. Hold it still against the back of the phone until it buzzes.")
+        }
     }
 
     private fun hasCameraPermission() =
@@ -156,8 +195,45 @@ class MainActivity : AppCompatActivity() {
         if (duplicates.isNew(code, SystemClock.elapsedRealtime())) send(code, "camera")
     }
 
+    // A tap is deliberate, so it also works while a message waits for "Scan Next"
+    internal fun onTap(read: TapRead) {
+        if (isFinishing || sending || !ui.idSwitch.isChecked) return
+        val card = read.card ?: return holdId("Card not read", "${read.problem} You can scan the barcode instead.")
+        if (prefs.host.isEmpty()) return holdId("Not connected", "Tap Settings and enter the laptop or tablet's address.")
+        val name = if (card.idLast4.isEmpty()) "CAC" else "CAC ending ${card.idLast4}"
+        paused = false
+        sending = true
+        ui.nextButton.visibility = View.GONE
+        show(name, "Sending to MedInventory…", R.color.primary, true)
+        val client = ScanClient(prefs.host, prefs.port)
+        network.execute {
+            val outcome = runCatching { client.sendTap(card) }
+            runOnUiThread {
+                sending = false
+                if (isDestroyed) return@runOnUiThread
+                outcome.onSuccess { linked ->
+                    when (linked) {
+                        true -> {
+                            ui.idSwitch.isChecked = false // back to medication scanning
+                            show(name, "Confirm the name in MedInventory.", R.color.ok, null)
+                        }
+                        false -> {
+                            linking = true
+                            show("First tap: link this card", "Scan the barcode on its front now, or type the name in MedInventory. After that, a tap is enough.", R.color.warn, null)
+                        }
+                        null -> holdId("MedInventory is not asking for an ID", "Tap Sign In or Scan ID there, then tap the card again.")
+                    }
+                }.onFailure {
+                    if (it is RefusedException) holdId("Update MedInventory", "Tapping a CAC needs MedInventory on the computer to be the same version as this scanner. You can scan the barcode instead.")
+                    else holdId("Not sent", "MedInventory did not answer. Check that it is open and on the same network.")
+                }
+            }
+        }
+    }
+
     internal fun onId(read: IdRead) {
         if (isFinishing || paused || sending || !ui.idSwitch.isChecked) return
+        if (linking && read.card?.fromText == true) return // only the barcode shows it is the card that was tapped
         val card = read.card
         if (card == null) return holdId("ID not accepted", read.problem)
         if (prefs.host.isEmpty()) return holdId("Not connected", "Tap Settings and enter the laptop or tablet's address.")
@@ -243,7 +319,11 @@ class MainActivity : AppCompatActivity() {
     private fun resumeScanning() {
         paused = false
         ui.nextButton.visibility = View.GONE
-        show(getString(if (ui.idSwitch.isChecked) R.string.aim_id else R.string.aim), "", R.color.idle, null)
+        val tap = nfc
+        show(
+            getString(if (!ui.idSwitch.isChecked) R.string.aim else if (tap == null) R.string.aim_id else R.string.aim_id_nfc),
+            if (ui.idSwitch.isChecked && tap != null && !tap.isEnabled) getString(R.string.nfc_off) else "", R.color.idle, null,
+        )
     }
 
     override fun onDestroy() {

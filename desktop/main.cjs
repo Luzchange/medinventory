@@ -107,9 +107,9 @@ function sendToWindow(channel, payload) {
 }
 
 // An ID card read by the phone, for the dialog that is open now
-function deliverIdentity(payload) {
-  const person = custody.receiveFromPhone(payload);
-  return Boolean(person) && sendToWindow('member:card', person);
+async function deliverIdentity(payload) {
+  const person = await custody.receiveFromPhone(payload);
+  return { delivered: Boolean(person) && Boolean(sendToWindow('member:card', person)), linked: Boolean(person && person.name) };
 }
 
 // Every stock change needs a signed-in member, whose name replaces whatever the window sent
@@ -363,7 +363,7 @@ const asCounter = (fn) => wrapIpc(async (payload) => {
   return fn(payload, { by, method: custody.current().method, log: (tx, action, detail) => custody.recordEdit(action, detail, tx) });
 });
 
-const EMAIL_REPORTS = { balances: 'stock report', count: 'inventory count report', feedback: 'feedback list' };
+const EMAIL_REPORTS = { balances: 'stock report', count: 'inventory count report', feedback: 'wish list' };
 let emailReport = null; // the report saved last
 const getEmailConfigPath = () => path.join(getDefaultLocalDataDir(), 'email-config.json');
 
@@ -390,7 +390,7 @@ function parseEmailTo(raw) {
 // The link stays in the browser history, so it holds no staff names or medications.
 async function handleEmailPrepare(type, filters) {
   await custody.requireLabel();
-  if (!EMAIL_REPORTS[type]) throw new Error('Only the stock, inventory count and feedback reports can be emailed.');
+  if (!EMAIL_REPORTS[type]) throw new Error('Only the stock, inventory count and wish list reports can be emailed.');
   const report = await service.buildCsvReport(type, filters || {});
   const dir = process.env.MEDINVENTORY_REPORT_DIR || path.join(app.getPath('documents'), 'MedInventory Reports');
   const base = report.defaultFilename.replace(/\.csv$/, '');
@@ -499,7 +499,7 @@ function buildAppMenu() {
         { label: 'Stock Inventory', accelerator: 'Alt+5', click: () => mainWindow && mainWindow.webContents.send('menu:navigate', 'inv') },
         { label: 'Audit Ledger', accelerator: 'Alt+6', click: () => mainWindow && mainWindow.webContents.send('menu:navigate', 'history') },
         { label: 'Scan / Add Drug', accelerator: 'Alt+7', click: () => mainWindow && mainWindow.webContents.send('menu:navigate', 'scan') },
-        { label: 'Feedback', accelerator: 'Alt+8', click: () => mainWindow && mainWindow.webContents.send('menu:navigate', 'feedback') },
+        { label: 'Wish List', accelerator: 'Alt+8', click: () => mainWindow && mainWindow.webContents.send('menu:navigate', 'feedback') },
       ],
     },
     {
@@ -597,6 +597,7 @@ function registerIpcHandlers() {
   ipcMain.handle('member:openDialog', wrapIpc(() => {
     custody.openDialog();
     if (chipWatcher) chipWatcher.start({ acceptPresent: !custody.current() });
+    else sendToWindow('member:reader', 'Card readers cannot be used on this computer. Use the camera or phone.');
   }));
   ipcMain.handle('member:closeDialog', wrapIpc(() => {
     if (chipWatcher) chipWatcher.stop();

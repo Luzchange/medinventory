@@ -54,7 +54,7 @@ object IdCardParser {
         return null
     }
 
-    private fun isoDate(ms: Long) = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(ms))
+    internal fun isoDate(ms: Long) = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(ms))
 
     private fun clean(text: String) = text.replace(Regex("\\s+"), " ").trim().uppercase(Locale.US)
 
