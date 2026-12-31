@@ -7,7 +7,7 @@ Features: Expo Camera barcode scanning, openFDA NDC lookup, local SQLite invento
 - **Windows 10/11:** [MedInventory-1.7.0-Windows-Setup.exe](https://github.com/Luzchange/medinventory/releases/download/v1.7.0/MedInventory-1.7.0-Windows-Setup.exe) (105 MB)
 - **Android phone scanner:** [MedInventory-Scanner-1.1.2.apk](https://github.com/Luzchange/medinventory/releases/download/v1.7.0/MedInventory-Scanner-1.1.2.apk) (35 MB)
 
-**Version numbers:** the Windows app and the Android scanner now share one number, starting again at 1.2.0. This 1.2.0 is newer than Windows 1.3.0 to 1.9.0, and is not the older Windows 1.2.0. Version notes such as "v1.5.0" below use the old Windows numbers.
+**Version numbers:** from 1.9.0, the Windows app and the Android scanner share one number. Install the same version of both. Earlier scanners had their own numbers, up to 1.2.0.
 
 Install steps are under [Phone Barcode Scanner](#phone-barcode-scanner-android). Read the [release notes](https://github.com/Luzchange/medinventory/releases/tag/v1.7.0) first: they cover what is new, what has not been tested, and the approval needed before scanning military IDs.
 
@@ -42,8 +42,8 @@ A standalone Windows desktop app lives in `desktop/` and shares the authoritativ
     npm run build:win
 
 Outputs:
-- `desktop/dist/MedInventory-1.2.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
-- `desktop/dist/MedInventory-1.2.0-Windows-Portable.exe` (single-file zero-install portable executable)
+- `desktop/dist/MedInventory-1.9.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
+- `desktop/dist/MedInventory-1.9.0-Windows-Portable.exe` (single-file zero-install portable executable)
 - `desktop/dist/win-unpacked/MedInventory.exe` (unpacked fast-launch executable)
 
 Data is stored strictly locally on the device in `%LOCALAPPDATA%\MedInventory\medinventory.db` by default (never roaming profiles), and can be changed anytime inside the app via the header storage chip, **About → Change Storage Folder…**, or **File → Change Local Storage Folder…** (or `--db-path=<path>`). Run verification tests with `npm test` and `node tests/test_exe_e2e.mjs dist/win-unpacked/MedInventory.exe`.
