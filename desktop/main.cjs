@@ -107,9 +107,9 @@ function sendToWindow(channel, payload) {
 }
 
 // An ID card read by the phone, for the dialog that is open now
-function deliverIdentity(payload) {
-  const person = custody.receiveFromPhone(payload);
-  return Boolean(person) && sendToWindow('member:card', person);
+async function deliverIdentity(payload) {
+  const person = await custody.receiveFromPhone(payload);
+  return { delivered: Boolean(person) && Boolean(sendToWindow('member:card', person)), linked: Boolean(person && person.name) };
 }
 
 // Every stock change needs a signed-in member, whose name replaces whatever the window sent
@@ -597,6 +597,7 @@ function registerIpcHandlers() {
   ipcMain.handle('member:openDialog', wrapIpc(() => {
     custody.openDialog();
     if (chipWatcher) chipWatcher.start({ acceptPresent: !custody.current() });
+    else sendToWindow('member:reader', 'Card readers cannot be used on this computer. Use the camera or phone.');
   }));
   ipcMain.handle('member:closeDialog', wrapIpc(() => {
     if (chipWatcher) chipWatcher.stop();

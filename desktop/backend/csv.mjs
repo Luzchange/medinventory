@@ -108,7 +108,7 @@ export async function buildInventoryBalancesCsv(db) {
   };
 }
 
-const ID_CHECK = { chip: 'ID read by card reader', camera: 'ID scanned', phone: 'ID scanned by phone', phone_text: 'Printed name, barcode not read', typed: 'Typed, ID not scanned' };
+const ID_CHECK = { chip: 'ID read by card reader', camera: 'ID scanned', phone: 'ID scanned by phone', phone_nfc: 'ID tapped on phone', phone_nfc_typed: 'ID tapped on phone, name not checked', phone_text: 'Printed name, barcode not read', typed: 'Typed, ID not scanned' };
 
 export async function buildInventoryCountCsv(db, { countId } = {}) {
   const count = await getFinishedCount(db, countId);

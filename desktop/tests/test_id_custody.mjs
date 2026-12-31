@@ -32,7 +32,7 @@ let svc;
 try {
   // A database from before this version keeps its rows
   let old = await createDesktopDb(dbPath);
-  await old.execAsync('DROP TABLE custody_log; ALTER TABLE checkouts DROP COLUMN received_by;');
+  await old.execAsync('DROP TABLE custody_log; DROP TABLE id_links; ALTER TABLE checkouts DROP COLUMN received_by;');
   await old.runAsync("INSERT INTO checkouts (checkout_id, person_or_team, issued_by, status) VALUES ('CO-OLD', 'Army Medic', 'Staff', 'closed')");
   await old.close();
   svc = await createMedInventoryService(dbPath);
@@ -54,10 +54,10 @@ try {
   // An edited name is not passed off as scanned
   custody.openDialog();
   custody.readCard(cac());
-  assert.equal(custody.recipient('SMITH, JANE').label, 'SMITH, JANE (typed, ID not scanned)');
-  const receiver = custody.recipient('SMITH, JOHN H');
+  assert.equal((await custody.recipient('SMITH, JANE')).label, 'SMITH, JANE (typed, ID not scanned)');
+  const receiver = await custody.recipient('SMITH, JOHN H');
   custody.closeDialog();
-  assert.equal(custody.recipient('SMITH, JOHN H').method, 'typed', 'a card is forgotten when its dialog closes');
+  assert.equal((await custody.recipient('SMITH, JOHN H')).method, 'typed', 'a card is forgotten when its dialog closes');
 
   const { id } = await svc.addMedication({ brand_name: 'Ondansetron', quantity: 20, lot_number: 'L1' });
   const co = await svc.processCheckout({ items: [{ medication_id: id, quantity: 2 }], person_or_team: 'Army Medic', operator: await custody.requireLabel(), received_by: receiver.label });
@@ -97,7 +97,10 @@ try {
   console.log('[PASS] Changes need a signed-in member, typed names are marked, idle members are signed out, old data is kept.');
 
   // Phone
-  server = createScanServer({ version: 'test', resolveScan: async () => ({}), onScan: () => true, onIdentity: (p) => Boolean(custody.receiveFromPhone(p)) });
+  server = createScanServer({ version: 'test', resolveScan: async () => ({}), onScan: () => true, onIdentity: async (p) => {
+    const person = await custody.receiveFromPhone(p);
+    return { delivered: Boolean(person), linked: Boolean(person?.name) };
+  } });
   const { port } = await server.start(0);
   const post = async (body) => {
     const res = await fetch(`http://127.0.0.1:${port}/api/id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -105,12 +108,52 @@ try {
   };
   const phoneCard = { card: 'CAC', name: 'SMITH, JOHN H', rank: 'PVT', id_last4: '3413', read: 'barcode' };
   assert.equal((await post(phoneCard)).delivered, false, 'refused unless a dialog is open');
-  assert.equal(custody.recipient('SMITH, JOHN H').method, 'typed');
+  assert.equal((await custody.recipient('SMITH, JOHN H')).method, 'typed');
   custody.openDialog();
   assert.equal((await post({ name: '<b>' })).status, 400);
   assert.equal((await post(phoneCard)).delivered, true);
   assert.equal((await custody.signIn('SMITH, JOHN H')).method, 'phone');
   await custody.signOut();
+
+  // A tapped CAC gives no name, so it is linked once and then signs in by itself
+  const tapOf = (key, id_last4) => ({ card: 'CAC', read: 'nfc', card_key: key.repeat(64), id_last4 });
+  const links = () => svc.db.getAllAsync('SELECT name, id_last4, verified FROM id_links ORDER BY card_key');
+  const session = async (fn) => { custody.openDialog(); try { return await fn(); } finally { custody.closeDialog(); } };
+  custody.closeDialog();
+  assert.equal((await post(tapOf('a', '3413'))).delivered, false, 'a tap is refused unless a dialog is open');
+  await session(async () => {
+    assert.equal((await post({ read: 'nfc', card_key: 'x' })).status, 400);
+    const first = await post(tapOf('a', '3413'));
+    assert.deepEqual([first.delivered, first.linked], [true, false]);
+    await assert.rejects(custody.signIn(''), /Scan an ID/, 'an unlinked tap signs nobody in');
+    assert.match(custody.readCard(license('06062099')).tap_note, /different card/);
+    await custody.recipient('SAMPLE, MICHAEL JOHN');
+    assert.deepEqual(await links(), [], 'another card\'s name is not linked');
+    assert.match(custody.readCard(cac()).tap_note, /Confirm the name to link/);
+    await custody.signIn('SMITH, JOHN H');
+  });
+  assert.deepEqual({ ...(await links())[0] }, { name: 'SMITH, JOHN H', id_last4: '3413', verified: 1 });
+  await session(async () => {
+    assert.equal((await post(tapOf('a', '3413'))).linked, true);
+    const who = await custody.recipient('SMITH, JOHN H');
+    assert.equal(who.method, 'phone_nfc');
+    assert.equal(who.label, 'PVT SMITH, JOHN H (ID …3413)');
+    assert.equal((await custody.recipient('ROE, SAM')).method, 'typed');
+    assert.equal((await links())[0].name, 'SMITH, JOHN H', 'typing over a checked link does not change it');
+  });
+  await session(async () => { await post(tapOf('b', '1111')); await custody.recipient('ROE, SAMM'); });
+  await session(async () => {
+    await post(tapOf('b', '1111'));
+    assert.equal((await custody.recipient('ROE, SAMM')).label, 'ROE, SAMM (tapped ID …1111, name not checked against it)');
+    await custody.recipient('ROE, SAM');
+    assert.equal((await links())[1].name, 'ROE, SAM', 'a typed link can be corrected');
+  });
+  await session(async () => { await post(tapOf('b', '1111')); custody.receiveFromChip({ card: 'CAC', name: 'ROE, SAM T', rank: '', id_last4: '1111' }); await custody.recipient('ROE, SAM T'); });
+  assert.deepEqual((await links()).map((l) => [l.name, l.verified]), [['SMITH, JOHN H', 1], ['ROE, SAM T', 1]]);
+  assert.equal((await custody.list('id_linked')).length, 4);
+  await custody.signOut();
+  await svc.db.runAsync("DELETE FROM custody_log WHERE action = 'id_linked' OR id > 4");
+  console.log('[PASS] A CAC tapped on the phone is linked once, only to a matching card, and typed links stay marked.');
 
   assert.deepEqual((await custody.list()).map((l) => l.action), ['sign_out', 'sign_in', 'auto_sign_out', 'sign_in']);
   assert.match((await svc.buildCsvReport('custody', {})).content, /SMITH, JOHN H/);

@@ -317,7 +317,22 @@ async function verifyPhoneId({ cdp, scanUrl }, screenshotDir) {
 
   await cdp.click('#nav-checkout');
   await cdp.click('#co-receiver-scan');
+  // First tap of a CAC: linked by its barcode. Second tap: enough by itself.
+  const tap = { card: 'CAC', read: 'nfc', card_key: 'c'.repeat(64), id_last4: '1122' };
+  const tapText = () => cdp.text('#id-tap');
+  assert.equal(await sendId(tap), true);
+  assert.match(await tapText(), /ending 1122 is not linked to a name yet/);
+  assert.equal(await cdp.eval(`return document.getElementById('id-name').value;`), '');
+  await shot('id-tap-first');
   assert.equal(await sendId({ ...nurse, name: 'ROE, SAM', rank: 'SGT', id_last4: '1122' }), true);
+  assert.match(await tapText(), /Confirm the name to link/);
+  await shot('id-tap-link');
+  await cdp.click('#id-confirm');
+  await cdp.click('#co-receiver-scan');
+  assert.equal(await sendId(tap), true);
+  assert.equal(await cdp.eval(`return document.getElementById('id-name').value;`), 'ROE, SAM');
+  assert.match(await cdp.text('#id-status'), /CAC tapped on the phone/);
+  await shot('id-tap-again');
   await cdp.click('#id-confirm');
   assert.equal(await cdp.text('#co-receiver'), 'SGT ROE, SAM (ID …1122)');
   await cdp.eval(`[...document.querySelectorAll('#co-med-list .select-card')].find((c) => c.textContent.includes('Amoxicillin')).click();`);

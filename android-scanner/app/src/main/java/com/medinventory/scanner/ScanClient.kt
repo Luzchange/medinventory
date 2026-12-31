@@ -7,6 +7,9 @@ import java.net.URL
 
 data class ScanReply(val status: String, val delivered: Boolean, val ndc: String, val title: String, val detail: String)
 
+/** MedInventory answered, but did not accept the request. */
+class RefusedException(message: String) : IOException(message)
+
 /** Talks to the MedInventory desktop app. Call from a background thread. */
 class ScanClient(private val host: String, private val port: Int) {
 
@@ -45,6 +48,13 @@ class ScanClient(private val host: String, private val port: Int) {
         return request("POST", "/api/id", payload).optBoolean("delivered")
     }
 
+    /** Null when the laptop is not asking for an ID, else whether the card is already linked to a name there. */
+    fun sendTap(card: TappedCard): Boolean? {
+        val payload = JSONObject().put("card", "CAC").put("card_key", card.key).put("id_last4", card.idLast4).put("read", "nfc")
+        val reply = request("POST", "/api/id", payload)
+        return if (reply.optBoolean("delivered")) reply.optBoolean("linked") else null
+    }
+
     private fun request(method: String, path: String, payload: JSONObject?): JSONObject {
         val connection = URL("http", host, port, path).openConnection() as HttpURLConnection
         try {
@@ -61,7 +71,7 @@ class ScanClient(private val host: String, private val port: Int) {
             val text = (if (ok) connection.inputStream else connection.errorStream)
                 ?.bufferedReader()?.use { it.readText() }.orEmpty()
             val body = try { JSONObject(text) } catch (e: Exception) { throw IOException("Another program is using that address.") }
-            if (!ok) throw IOException(body.optString("error", "The tablet refused the scan."))
+            if (!ok) throw RefusedException(body.optString("error", "The tablet refused the scan."))
             return body
         } finally {
             connection.disconnect()

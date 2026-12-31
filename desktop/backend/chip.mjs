@@ -158,7 +158,7 @@ export function openWinscard() {
  * Watches the readers while an ID window is open.
  * A card already in the reader counts only when `acceptPresent` is set: at check-out it belongs to the signed-in member.
  */
-export function createChipWatcher({ readers, read, onCard, onStatus, interval = 700 }) {
+export function createChipWatcher({ readers, read, onCard, onStatus, interval = 700, hintAfter = 12000 }) {
   let run = 0;
   const errors = 'Take the card out and put it back, use another method, or type the name.';
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -170,14 +170,19 @@ export function createChipWatcher({ readers, read, onCard, onStatus, interval = 
       const mine = run;
       const seen = new Map(); // reader → the insertion already handled
       let first = true;
+      let emptySince = 0;
       let shown = null;
       const say = (message) => { if (mine === run && message !== shown) { shown = message; onStatus(message); } };
 
       async function tick() {
         const found = await readers();
         if (mine !== run) return;
-        if (!found.length) say('');
-        else if (!found.some((r) => r.present)) say('Card reader ready. Insert a CAC. No PIN is needed.');
+        const empty = found.length > 0 && !found.some((r) => r.present);
+        if (!empty) emptySince = 0;
+        else if (!emptySince) emptySince = Date.now();
+        if (!found.length) say('No card reader found. Plug one in, or use the camera or phone.');
+        else if (empty && Date.now() - emptySince >= hintAfter) say('The card reader has not detected a card. Push the CAC in firmly, chip end first. If it is already in, turn it over.');
+        else if (empty) say('Card reader ready. Insert a CAC, chip end first, and leave it in. No PIN is needed.');
         for (const { reader, present, inserted } of found) {
           const old = first && !acceptPresent;
           if (!present || seen.get(reader) === inserted) continue;
