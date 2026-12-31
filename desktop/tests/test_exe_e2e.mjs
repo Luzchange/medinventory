@@ -571,9 +571,10 @@ async function verifyFeedback({ cdp }, screenshotDir) {
   await cdp.waitFor('.feedback-item');
   assert.equal(await cdp.text('.feedback-text'), 'Warn me when <b>stock</b> is low');
   await cdp.eval(`await window.medInventory.feedback.add({ kind: 'problem', area: 'Scan', details: 'The camera is slow to start in a dark room. ' + 'Long text wraps. '.repeat(12) });`);
+  await cdp.eval(`await window.medInventory.feedback.add({ kind: 'recommend', area: 'Stock', details: 'Show a chart of what was used each month.' });`);
   await cdp.click('#nav-dash');
   await cdp.click('#nav-feedback');
-  await cdp.waitFor('.feedback-item + .feedback-item');
+  await cdp.waitFor('.feedback-item + .feedback-item + .feedback-item');
   await shot('feedback');
   for (const [size, width, height] of [['tablet', 853, 533], ['narrow', 380, 640]]) {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1.5, mobile: false });
@@ -589,7 +590,7 @@ async function verifyFeedback({ cdp }, screenshotDir) {
   await cdp.click('#fb-email');
   await cdp.waitFor('#email-file');
   const csv = fs.readFileSync(path.join(process.env.MEDINVENTORY_REPORT_DIR, await cdp.text('#email-file')), 'utf8');
-  assert.match(csv, /Idea,Stock|Idea,General/);
+  assert.match(csv, /Wish List,General[\s\S]*/);
   await cdp.fill('#email-to', 'developer@example.com');
   await shot('feedback-email');
   await cdp.click('#email-open');
@@ -602,7 +603,7 @@ async function verifyFeedback({ cdp }, screenshotDir) {
   await cdp.click('[data-fb-delete]');
   await cdp.click('#fb-delete-confirm');
   await sleep(400);
-  assert.equal(await cdp.eval(`return document.querySelectorAll('.feedback-item').length;`), 1);
+  assert.equal(await cdp.eval(`return document.querySelectorAll('.feedback-item').length;`), 2);
   await cdp.eval('await window.medInventory.member.signOut();');
   assert.equal(cdp.exceptions.length, 0, cdp.exceptions.join('; '));
   console.log('[PASS] Feedback is saved with a name, survives tab changes, fits tablets, and is emailed to its own address.');
@@ -757,7 +758,7 @@ async function main() {
     await cdp.click('#btn-about-developer');
     await cdp.waitFor('#modal-close-about', 8000);
     const modalText = await cdp.text('#modal-dialog');
-    assert.ok(modalText.includes('Developed by Guru C³'), 'About Developer modal must say Developed by Guru C³');
+    assert.ok(modalText.includes('Developed by Guru + C³'), 'About Developer modal must say Developed by Guru + C³');
     assert.ok(modalText.includes('DISCLAIMER — NO HIPAA / PHI OR PII'), 'About Developer modal must include the NO HIPAA / PHI OR PII disclaimer');
     if (screenshotDir) await cdp.screenshot(path.join(screenshotDir, 'exe-00-about-developer.png'));
     await cdp.click('#modal-close-about');
@@ -770,7 +771,7 @@ async function main() {
     assert.equal(await cdp.text('#metric-outstanding'), '0', 'Initial outstanding must be 0');
     const hasZxing = await cdp.eval('return Boolean(window.ZXingBrowser && window.ZXingBrowser.BrowserMultiFormatReader);');
     assert.equal(hasZxing, true, 'Offline ZXing webcam barcode scanner library must be bundled inside exe');
-    console.log('[PASS] EXE launched cleanly, About Developer ("Developed by Guru C³" + HIPAA/PII disclaimer) verified, offline ZXing ready.');
+    console.log('[PASS] EXE launched cleanly, About Developer ("Developed by Guru + C³" + HIPAA/PII disclaimer) verified, offline ZXing ready.');
 
     // 2. Scan / Add Screen: add 3 medications manually
     await cdp.click('#nav-scan');

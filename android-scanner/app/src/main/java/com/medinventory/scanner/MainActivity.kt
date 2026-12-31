@@ -224,7 +224,7 @@ class MainActivity : AppCompatActivity() {
                         null -> holdId("MedInventory is not asking for an ID", "Tap Sign In or Scan ID there, then tap the card again.")
                     }
                 }.onFailure {
-                    if (it is RefusedException) holdId("Update MedInventory", "Tapping a CAC needs MedInventory 1.9.0 or newer on the computer. You can scan the barcode instead.")
+                    if (it is RefusedException) holdId("Update MedInventory", "Tapping a CAC needs MedInventory on the computer to be the same version as this scanner. You can scan the barcode instead.")
                     else holdId("Not sent", "MedInventory did not answer. Check that it is open and on the same network.")
                 }
             }

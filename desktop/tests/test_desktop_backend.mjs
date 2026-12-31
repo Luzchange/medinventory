@@ -286,6 +286,12 @@ async function run() {
   console.log('[PASS] Offline FDA NDC database fallback (no internet) verified.');
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
+  // The Windows app and the Android scanner are released under one number
+  const source = (file) => fs.readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
+  const { version } = JSON.parse(source('desktop/package.json'));
+  assert.equal(source('android-scanner/app/build.gradle.kts').match(/versionName = "(.*?)"/)[1], version);
+  assert.equal(JSON.parse(source('package.json')).version, version);
+  console.log('[PASS] The Windows app and Android scanner have the same version.');
   console.log('=== ALL DESKTOP BACKEND TESTS PASSED ===');
 }
 

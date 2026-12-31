@@ -7,6 +7,8 @@ Features: Expo Camera barcode scanning, openFDA NDC lookup, local SQLite invento
 - **Windows 10/11:** [MedInventory-1.7.0-Windows-Setup.exe](https://github.com/Luzchange/medinventory/releases/download/v1.7.0/MedInventory-1.7.0-Windows-Setup.exe) (105 MB)
 - **Android phone scanner:** [MedInventory-Scanner-1.1.2.apk](https://github.com/Luzchange/medinventory/releases/download/v1.7.0/MedInventory-Scanner-1.1.2.apk) (35 MB)
 
+**Version numbers:** the Windows app and the Android scanner now share one number, starting again at 1.2.0. This 1.2.0 is newer than Windows 1.3.0 to 1.9.0, and is not the older Windows 1.2.0. Version notes such as "v1.5.0" below use the old Windows numbers.
+
 Install steps are under [Phone Barcode Scanner](#phone-barcode-scanner-android). Read the [release notes](https://github.com/Luzchange/medinventory/releases/tag/v1.7.0) first: they cover what is new, what has not been tested, and the approval needed before scanning military IDs.
 
 ## Offline FDA NDC Database (v1.1.0)
@@ -40,8 +42,8 @@ A standalone Windows desktop app lives in `desktop/` and shares the authoritativ
     npm run build:win
 
 Outputs:
-- `desktop/dist/MedInventory-1.9.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
-- `desktop/dist/MedInventory-1.9.0-Windows-Portable.exe` (single-file zero-install portable executable)
+- `desktop/dist/MedInventory-1.2.0-Windows-Setup.exe` (Windows 10/11 installer with Desktop & Start Menu shortcuts — recommended for tablets like the Panasonic Toughpad FZ-M1 for fast startup)
+- `desktop/dist/MedInventory-1.2.0-Windows-Portable.exe` (single-file zero-install portable executable)
 - `desktop/dist/win-unpacked/MedInventory.exe` (unpacked fast-launch executable)
 
 Data is stored strictly locally on the device in `%LOCALAPPDATA%\MedInventory\medinventory.db` by default (never roaming profiles), and can be changed anytime inside the app via the header storage chip, **About → Change Storage Folder…**, or **File → Change Local Storage Folder…** (or `--db-path=<path>`). Run verification tests with `npm test` and `node tests/test_exe_e2e.mjs dist/win-unpacked/MedInventory.exe`.
@@ -95,9 +97,9 @@ From version 1.6.0, times in reports and on screen are in East Africa Time and m
 
 Version 1.5.0 adds two tables and changes no existing records.
 
-## Feedback for the Developer (v1.7.0)
+## Wish List and Recommended Adds
 
-Open **Feedback** (Alt+8) to ask for a feature or report a problem. Sign in, choose the type and the part of the app, describe it and tap **Save Feedback**. Do not include patient information.
+Open **Wish List** (Alt+8, called Feedback in 1.7.0) to ask for a feature, recommend something to add, or report a problem. Anyone who uses the app can add to it: sign in, choose **Wish List**, **Recommended Add** or **Problem**, choose the part of the app, describe it and tap **Add to List**. Do not include patient information.
 
 The list stays on that computer; nothing is sent automatically. **Email to Developer** uses the same steps as the reports: enter the developer's address, open the Gmail draft, attach the file and send. That address is remembered separately from the one for stock reports. **Export CSV** saves the same list, with who wrote each entry, when, and the app version.
 
@@ -121,9 +123,9 @@ Checking out, returning, reconciling, and editing stock or saved barcodes need a
 
 1. Open MedInventory. The **Sign In with ID** window opens; later, use **Sign In** or your name in the top bar.
 2. Scan the ID, one of four ways:
-   - **Card reader (v1.9.0), the most reliable for a CAC on a laptop:** insert the CAC, chip first, in a USB or built-in smart card reader. No PIN is needed. The name appears by itself.
+   - **Card reader (new), the most reliable for a CAC on a laptop:** insert the CAC, chip first, in a USB or built-in smart card reader. No PIN is needed. The name appears by itself.
    - **Laptop camera:** hold the wide barcode flat, 6 to 10 inches from the camera. It is on the front of a CAC, and on the back of dependent and retiree IDs and driver's licenses. ID bars are very small, so many laptop cameras, 720p ones above all, cannot read them.
-   - **Tap the CAC on the phone (scanner 1.2.0, MedInventory 1.9.0):** turn on **ID Card**, then hold the CAC flat and still against the back of the phone. The phone needs NFC turned on. See the first-tap note below.
+   - **Tap the CAC on the phone (new):** turn on **ID Card**, then hold the CAC flat and still against the back of the phone. The phone needs NFC turned on. See the first-tap note below.
    - **Phone camera:** in MedInventory Scanner 1.1.1 or later, turn on **ID Card** and point it at the card. If it finds no barcode, it reads the printed name on the front.
 3. Check the name and tap **Sign In**.
 

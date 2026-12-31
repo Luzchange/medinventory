@@ -269,9 +269,9 @@ export const FEEDBACK_COLUMNS = ['id', 'type', 'area', 'details', 'submitted_by'
 
 export async function buildFeedbackCsv(db) {
   const rows = (await listFeedback(db)).map((f) => ({ ...f, type: FEEDBACK_KINDS[f.kind] }));
-  if (!rows.length) throw new Error('No feedback has been saved yet.');
+  if (!rows.length) throw new Error('The wish list is empty.');
   return {
-    defaultFilename: `medinventory-feedback-${localDate()}.csv`,
+    defaultFilename: `medinventory-wish-list-${localDate()}.csv`,
     rowCount: rows.length,
     content: '\uFEFF' + buildCsv(FEEDBACK_COLUMNS, rows),
   };
